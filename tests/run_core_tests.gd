@@ -70,17 +70,20 @@ func _init() -> void:
 	_test_pond_build()
 	_test_pond_bridges()
 	_test_pond_neighbours()
+	_test_pond_pier()
 	_test_farm_build()
 	_test_farm_rice()
 	_test_farm_neighbours()
+	# Rotation des structures.
+	_test_orientation()
+	# Maisons-terriers et catalogue des styles.
+	_test_burrows()
 	# Intérieurs.
 	_test_interior_plan()
 	_test_interior_stairs_rules()
 	_test_interior_meshes()
 	_test_interior_terrain()
 	_test_trees_stay_outside()
-	# Rotation des structures.
-	_test_orientation()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -1482,6 +1485,31 @@ func _test_pond_bridges() -> void:
 	check(gone > 20 and after < before, "le gravier noyé du chemin disparaît (%d triangles)" % gone)
 
 
+func _test_pond_pier() -> void:
+	print("Étang : ponton")
+	var jp: BastideStyle = load(JAPANESE_PATH)
+	var pts := _blob(0, 0, 5.0)
+	var poly := BastidePondShape.outline(pts, 7)
+	var right := -INF
+	for p in poly:
+		right = maxf(right, p.x)
+	# Une terrasse posée juste à droite de la rive.
+	var tp := PackedVector3Array([Vector3(right + 0.3, 0, -1.5), Vector3(right + 3.3, 0, -1.5), Vector3(right + 3.3, 0, 1.5), Vector3(right + 0.3, 0, 1.5)])
+	var ctx := BastideGardenContext.from_entries([{"kind": "terrace", "footprint": tp, "height": 0.45}])
+	var r := BastidePondBuilder.build(pts, 7, BastidePondBuilder.Kind.GARDEN, jp, ctx, null, Transform3D.IDENTITY)
+	check(r.stats.get("piers", 0) == 1, "la terrasse au bord de l'eau reçoit un ponton")
+	var pier: Dictionary = {}
+	for e: Dictionary in r.anchors.get("bridges", []):
+		if e["kind"] == "pier":
+			pier = e
+	if not pier.is_empty():
+		var tip: Vector3 = pier["b"]
+		check(BastidePondShape.signed_distance(Vector2(tip.x, tip.z), poly) < -1.0, "il s'avance sur l'eau (%.1f m)" % float(pier["span"]))
+	var far := BastideGardenContext.from_entries([{"kind": "terrace", "footprint": PackedVector3Array([Vector3(20, 0, 0), Vector3(23, 0, 0), Vector3(23, 0, 3), Vector3(20, 0, 3)]), "height": 0.45}])
+	var r2 := BastidePondBuilder.build(pts, 7, BastidePondBuilder.Kind.GARDEN, jp, far, null, Transform3D.IDENTITY)
+	check(r2.stats.get("piers", 0) == 0, "loin de l'eau, pas de ponton")
+
+
 func _test_pond_neighbours() -> void:
 	print("Étang : voisins")
 	var poly := BastidePondShape.outline(_blob(0, 0, 4.0), 3)
@@ -1515,6 +1543,7 @@ func _test_farm_build() -> void:
 	check(r.stats.get("crops", 0) >= 100, "des légumes plantés en lignes (%d)" % r.stats.get("crops", 0))
 	check(r.stats.get("fence_posts", 0) >= 15 and r.stats.get("gate", false), "une clôture de bambou avec son entrée (%d poteaux)" % r.stats.get("fence_posts", 0))
 	check(r.stats.get("scarecrows", 0) == 1, "un épouvantail")
+	check(r.stats.get("sheds", 0) == 1, "une cabane à outils près de l'entrée")
 	var kinds := {}
 	for g: Dictionary in r.instances:
 		kinds[g["mesh"]] = true
@@ -1596,6 +1625,30 @@ func _test_farm_neighbours() -> void:
 	check(on_path == 0, "aucun légume sur le chemin qui traverse (%d)" % on_path)
 
 
+func _test_orientation() -> void:
+	var R := BastideOrientationRules
+	var sq := PackedVector3Array([Vector3(0, 0, 0), Vector3(4, 0, 0), Vector3(4, 0, 4), Vector3(0, 0, 4)])
+	var r := R.rotate_points(sq, Vector3(2, 0, 2), deg_to_rad(90))
+	check(r[0].distance_to(Vector3(4, 0, 0)) < 1e-4, "un quart de tour autour du centre garde le carré en place")
+	check(absf(r[1].distance_to(r[0]) - 4.0) < 1e-4, "la rotation garde les longueurs")
+	var a := R.placement_axis(Vector3.RIGHT, 2, Vector3(100, 0, 100), [])
+	check(absf(rad_to_deg(R.angle_of(a)) - 30.0) < 0.01, "deux crans : 30°")
+	# Maison voisine tournée de 25° : un axe à 30° s'y aimante.
+	var house := R.rotate_points(sq, Vector3(2, 0, 2), deg_to_rad(25))
+	var fps := [R.flat(house)]
+	var b := R.placement_axis(Vector3.RIGHT, 2, Vector3(8, 0, 2), fps)
+	check(absf(rad_to_deg(R.angle_of(b)) - 25.0) < 0.01, "près d'une maison, l'axe s'aimante sur sa façade")
+	var c := R.placement_axis(Vector3.RIGHT, 2, Vector3(60, 0, 2), fps)
+	check(absf(rad_to_deg(R.angle_of(c)) - 30.0) < 0.01, "loin d'elle, pas d'aimantation")
+	var d := R.placement_axis(Vector3.RIGHT, 0, Vector3(8, 0, 2), fps)
+	check(absf(rad_to_deg(R.angle_of(d))) < 0.01, "à 25° d'écart, on ne force pas l'alignement")
+	var e := R.placement_axis(Vector3.RIGHT, 8, Vector3(8, 0, 2), fps)
+	check(absf(wrapf(rad_to_deg(R.angle_of(e)) - 115.0, -180, 180)) < 0.01, "d'équerre aussi (120° → 115°)")
+	check(R.overlaps(R.flat(sq), R.flat(house)), "deux maisons l'une sur l'autre se chevauchent")
+	var far := R.rotate_points(sq, Vector3.ZERO, 0.0)
+	for i in far.size():
+		far[i] += Vector3(10, 0, 0)
+	check(not R.overlaps(R.flat(sq), R.flat(far)), "deux maisons séparées ne se chevauchent pas")
 
 # --- Intérieurs ----------------------------------------------------------------------
 
@@ -1793,27 +1846,53 @@ func _ray_hits(faces: PackedVector3Array, from: Vector3, dir: Vector3, length: f
 	return false
 
 
-func _test_orientation() -> void:
-	var R := BastideOrientationRules
-	var sq := PackedVector3Array([Vector3(0, 0, 0), Vector3(4, 0, 0), Vector3(4, 0, 4), Vector3(0, 0, 4)])
-	var r := R.rotate_points(sq, Vector3(2, 0, 2), deg_to_rad(90))
-	check(r[0].distance_to(Vector3(4, 0, 0)) < 1e-4, "un quart de tour autour du centre garde le carré en place")
-	check(absf(r[1].distance_to(r[0]) - 4.0) < 1e-4, "la rotation garde les longueurs")
-	var a := R.placement_axis(Vector3.RIGHT, 2, Vector3(100, 0, 100), [])
-	check(absf(rad_to_deg(R.angle_of(a)) - 30.0) < 0.01, "deux crans : 30°")
-	# Maison voisine tournée de 25° : un axe à 30° s'y aimante.
-	var house := R.rotate_points(sq, Vector3(2, 0, 2), deg_to_rad(25))
-	var fps := [R.flat(house)]
-	var b := R.placement_axis(Vector3.RIGHT, 2, Vector3(8, 0, 2), fps)
-	check(absf(rad_to_deg(R.angle_of(b)) - 25.0) < 0.01, "près d'une maison, l'axe s'aimante sur sa façade")
-	var c := R.placement_axis(Vector3.RIGHT, 2, Vector3(60, 0, 2), fps)
-	check(absf(rad_to_deg(R.angle_of(c)) - 30.0) < 0.01, "loin d'elle, pas d'aimantation")
-	var d := R.placement_axis(Vector3.RIGHT, 0, Vector3(8, 0, 2), fps)
-	check(absf(rad_to_deg(R.angle_of(d))) < 0.01, "à 25° d'écart, on ne force pas l'alignement")
-	var e := R.placement_axis(Vector3.RIGHT, 8, Vector3(8, 0, 2), fps)
-	check(absf(wrapf(rad_to_deg(R.angle_of(e)) - 115.0, -180, 180)) < 0.01, "d'équerre aussi (120° → 115°)")
-	check(R.overlaps(R.flat(sq), R.flat(house)), "deux maisons l'une sur l'autre se chevauchent")
-	var far := R.rotate_points(sq, Vector3.ZERO, 0.0)
-	for i in far.size():
-		far[i] += Vector3(10, 0, 0)
-	check(not R.overlaps(R.flat(sq), R.flat(far)), "deux maisons séparées ne se chevauchent pas")
+# --- Maisons-terriers ------------------------------------------------------------------
+
+func _test_burrows() -> void:
+	print("Terriers")
+	var st: BastideStyle = load("res://addons/bastide/styles/presets/burrow_hill.tres")
+	st.prepare()
+	check(st.get_building_style().form == BastideBuildingStyle.Form.BURROW, "le style terrier construit des buttes")
+	var mk := func(pts: Array, door := -1, seed := 5) -> BastideBuildResult:
+		var spec := BastideBuildingSpec.new()
+		spec.footprint = PackedVector2Array(pts)
+		spec.seed = seed
+		spec.door_facade = door
+		return BastideBuilding.compute(spec, st, true)
+	var one: BastideBuildResult = mk.call([Vector2(0, 0), Vector2(8, 0), Vector2(8, 6), Vector2(0, 6)], 2)
+	check(int(one.stats.get("buttes", 0)) == 1, "un petit tracé : une seule butte")
+	check((one.anchors["doors"] as Array).size() == 1, "une porte par butte")
+	check(one.anchors.get("burrow", false), "les ancres signalent un terrier")
+	var door: Dictionary = one.anchors["doors"][0]
+	check(absf((door["pos"] as Vector3).z - 6.0) < 0.6 and (door["out"] as Vector3).z > 0.9,
+			"la porte est sur le côté demandé, tournée vers l'extérieur")
+	check((one.anchors["smoke"] as PackedVector3Array).size() == 1, "une cheminée qui fume")
+	check(not one.collision_faces.is_empty(), "la butte a des collisions")
+	check(one.instances.size() > 3, "fleurs, touffes et buissons sur la butte (%d groupes)" % one.instances.size())
+	var roles := []
+	for i in one.mesh.get_surface_count():
+		roles.append(one.mesh.surface_get_name(i))
+	check(roles.has("turf") and roles.has("body") and roles.has("wood"), "herbe, façade et bois : %s" % ", ".join(roles))
+	# La butte est plus haute que la porte, et ne descend jamais sous le sol.
+	var lo := INF
+	var hi := -INF
+	for i in one.mesh.get_surface_count():
+		if one.mesh.surface_get_name(i) != "turf":
+			continue
+		for v: Vector3 in one.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
+			lo = minf(lo, v.y)
+			hi = maxf(hi, v.y)
+	check(lo > -0.01 and hi > 2.6 and hi < 5.5, "butte entre le sol et %.1f m" % hi)
+	var long: BastideBuildResult = mk.call([Vector2(0, 0), Vector2(20, 0), Vector2(20, 7), Vector2(0, 7)])
+	check(int(long.stats.get("buttes", 0)) == 2 and (long.anchors["doors"] as Array).size() == 2,
+			"un long tracé : deux buttes, deux portes")
+	var tiny: BastideBuildResult = mk.call([Vector2(0, 0), Vector2(4, 0), Vector2(4, 4), Vector2(0, 4)])
+	check(not tiny.is_empty() and (tiny.anchors["doors"] as Array).size() == 1, "un tout petit tracé donne quand même sa butte")
+	var again: BastideBuildResult = mk.call([Vector2(0, 0), Vector2(8, 0), Vector2(8, 6), Vector2(0, 6)], 2)
+	check(again.mesh.get_faces().size() == one.mesh.get_faces().size(), "même tracé, même seed : même terrier")
+	check(BastideSilhouette.style_for(st, BastideSilhouette.Kind.TOWER) == st, "pas de tour ni de kura en style terrier")
+	# Catalogue : les trois styles, dans l'ordre, et le passage au suivant en boucle.
+	check(BastideStyleCatalog.size() >= 3, "trois styles au catalogue")
+	var last := BastideStyleCatalog.style(BastideStyleCatalog.size() - 1)
+	check(BastideStyleCatalog.next(last) == BastideStyleCatalog.style(0), "Tab revient au premier style après le dernier")
+	check(BastideStyleCatalog.index_of(st) >= 0, "le terrier est au catalogue")

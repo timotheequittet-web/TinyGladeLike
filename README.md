@@ -34,15 +34,11 @@ Au lancement, la caméra descend doucement vers un petit hameau qui sort de terr
 - **Retoucher** : clique sur une structure pour la sélectionner (un liseré doré l'entoure). Des poignées apparaissent : tire un angle de maison (il reste d'équerre quand tu passes près de l'angle droit), tire le milieu d'un côté pour pousser tout le mur, ou tire un point de muret pour le courber. Clic droit sur une poignée : retirer ce point.
 - **Sélection** : **+ / −** (ou Page haut / Page bas) changent le nombre d'étages, **R** tire une autre variation (seed), **Suppr** retire la structure (elle s'enfonce dans le sol). Les boutons du panneau font la même chose.
 - **Style** : les boutons **Japonais / Médiéval** changent le style des prochaines constructions et celui de la structure sélectionnée.
-- **Rotation** (crans de 15°) : pendant qu'on tire une maison ou une terrasse, ou qu'on tient le clic sur un torii, la **molette** fait tourner ce qu'on pose (**Maj + molette** aussi, sans cliquer). **Maj + molette** fait tourner la structure sélectionnée autour de son centre ; ses engawa la suivent, et elle s'arrête au dernier cran libre si elle allait toucher une maison voisine. Près d'une maison, l'orientation s'aimante sur ses façades (parallèle ou d'équerre) à moins de 8° près. Un seul Ctrl+Z annule toute une rotation. Partie scriptée : `godot --path . -s tools/rotation_play.gd -- <dossier>`.
 - **Annuler / rétablir** : **Ctrl+Z / Ctrl+Y** (ou les boutons). Tout s'annule : tracés, agrandissements, retouches, étages, styles, suppressions.
 - **Caméra** : clic droit (ou molette) maintenu + souris pour tourner autour, molette pour zoomer vers ce que vise la souris, **ZQSD** ou les flèches pour glisser, **A / E** pour pivoter, **F** pour recentrer. Plus tu t'approches, plus elle se baisse à hauteur de promeneur. Tous ses mouvements sont amortis.
 - **Herbe et lumière** : une herbe haute et dense (`BastideGrass`) suit la caméra, foncée au pied et dorée aux pointes, couchée par des vagues de vent ; elle s'écarte toute seule des chemins, maisons, terrasses, murets et de l'étang, et reste plus rase en forêt. Lumière dorée de fin de journée, brume volumétrique où passent les rayons, léger flou au loin et halo doux.
 
 ![Herbe haute et lumière de fin de journée](docs/captures/ambiance_prairie.jpg)
-
-- **Jour et nuit** (touche **N**, ou le bouton **Heure**) : le temps passe (une journée en 16 minutes), du matin doré à la nuit bleutée sous la lune. **N** fait défiler les heures jusqu'au moment suivant (aube, midi, soir, nuit), **Maj + N** arrête ou relance le temps. Au crépuscule, les lanternes suspendues et de pierre s'allument : vraie lumière chaude à faible portée sur les murs et les poutres, halo doux, papier des shoji et vitres éclairés de l'intérieur. Le nombre de vraies lumières suit le niveau graphique (aucune en Bas, 6 en Moyen, 12 en Haut, 19 en Ultra, les plus proches de la caméra) ; les autres lanternes gardent leur papier lumineux et leur halo.
-- **Un hameau vécu** : lierre fin plaqué contre le bois et l'enduit, avec ses tiges ; enduit blanc cassé patiné (remontées d'humidité et mousse au-dessus des fondations, coulures sous l'égout) ; fleurs des champs qui débordent sur les dalles des chemins, fougères et hautes herbes au pied des murets, touffes fleuries dans la prairie, brins d'herbe de hauteurs variées, épis et petites fleurs, mousse sur les pierres.
 
 - **Promenade** (touche **P**) : la caméra descend à hauteur d'homme là où tu regardes. **ZQSD** pour marcher (**Maj** pour courir), clic droit + souris pour regarder. Troncs, murets et maisons arrêtent le pas, et on monte sur les terrasses. **P**, **Échap** ou molette arrière pour remonter.
 
@@ -81,20 +77,19 @@ Le nœud `BastideGraphics` (« Graphismes » dans la démo) règle tout le rendu
 
 | | Bas | Moyen | Haut | Ultra |
 |---|---|---|---|---|
-| Herbe (densité, étendue) | 35 %, 60 % | 60 %, 80 % | 100 % (20 brins/m², 26 m) | 120 %, 115 % |
-| Ombres | 70 m, 2 cascades | 110 m | 150 m | 180 m, plus douces |
-| SSAO / SSIL / brouillard volumétrique | non | SSAO | SSAO, brouillard | tout |
+| Herbe (densité, étendue) | 35 %, 60 % | 60 %, 80 % | 100 % | 140 %, 125 % |
+| Ombres | 70 m, 2 cascades | 110 m | 150 m | 200 m, douces |
+| SSAO / SSIL / brouillard volumétrique | non | SSAO | oui | oui, pleine résolution |
 | Résolution 3D (FSR) | 70 % | 85 % | 100 % | 100 % |
-| Anticrénelage | FXAA | FXAA | MSAA 2× | MSAA 2× |
-| Distances de détail | ×0,5 | ×0,75 | ×1 | ×1,3 |
+| Anticrénelage | FXAA | FXAA | MSAA 2× | MSAA 4× |
+| Distances de détail | ×0,5 | ×0,75 | ×1 | ×1,5 |
 | Images/s max | 60 | 60 | 60 | écran |
 
-- **F3** : compteur (images/s, temps carte graphique, temps des scripts, triangles, appels de dessin). Le temps des scripts est mesuré par le nœud lui-même : le moniteur `TIME_PROCESS` de Godot compte aussi l'attente de la carte graphique.
+- **F3** : compteur (images/s, temps carte graphique, triangles, appels de dessin).
 - **F4** : niveau suivant.
-- **F5** : style de l'herbe. « Peinte » (par défaut) : touffes vert vif façon dessin animé, colorées par la même prairie que le sol (`bastide_meadow.gdshaderinc` : grandes taches de couleur, ombres de nuages qui défilent, vagues de vent qui éclaircissent l'herbe). « Naturelle » : brins dorés de fin de journée.
 - Fenêtre en arrière-plan : 15 images/s, pour ne pas chauffer pour rien.
 
-Niveaux de détail automatiques : l'herbe garde de moins en moins de brins (plus larges) avec la distance et disparaît au-delà de 120 m ; les arbres passent à une couronne allégée au-delà de 75 m, les sous-bois et fleurs disparaissent au loin ; le relief ne porte son ombre que par une grille 16 fois plus légère. Mesure couche par couche : `tools/perf_probe.gd` (voir Tests).
+Niveaux de détail automatiques : l'herbe garde de moins en moins de brins (plus larges) avec la distance et disparaît au-delà de 150 m ; les arbres passent à une couronne allégée au-delà de 75 m, les sous-bois et fleurs disparaissent au loin ; le relief ne porte son ombre que par une grille 16 fois plus légère. Mesure couche par couche : `tools/perf_probe.gd` (voir Tests).
 
 ## Relief du terrain
 

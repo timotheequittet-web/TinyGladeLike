@@ -18,6 +18,8 @@ const ENGAWA_MIN_DEPTH := 0.9
 const ENGAWA_MAX_DEPTH := 2.4
 ## Espace laissé libre de part et d'autre d'une porte.
 const DOOR_CLEAR := 0.55
+## Écart (m) le plus large entre deux façades qu'une terrasse peut relier.
+const BRIDGE_MAX := 8.0
 
 
 ## Rectangle orienté qui épouse un tracé : axe du premier côté, emprise de tous
@@ -146,6 +148,13 @@ static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, s
 		umax = maxf(umax, (q - p).dot(t))
 		depth = maxf(depth, (q - p).dot(n))
 	var margin := 0.2
+	# Tirée jusqu'à la façade d'en face (autre maison) : elle relie les deux.
+	var bridge := _facing_facade(f, umin, umax, depth, ctx, snap)
+	if not bridge.is_empty():
+		umin = maxf(snappedf(umin, 0.25), maxf(margin, float(bridge["u0"]) + margin))
+		umax = minf(snappedf(umax, 0.25), minf(length - margin, float(bridge["u1"]) - margin))
+		if umax - umin >= 1.2:
+			return {"points": _corners(rect, p, t, n, umin, umax, float(bridge["dist"]) - 2.0 * HOUSE_GAP), "engawa": true, "bridge": true}
 	umin = clampf(snappedf(umin, 0.25), margin, length - margin)
 	umax = clampf(snappedf(umax, 0.25), margin, length - margin)
 	depth = clampf(snappedf(depth - HOUSE_GAP, 0.15), ENGAWA_MIN_DEPTH, ENGAWA_MAX_DEPTH)
@@ -170,6 +179,49 @@ static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, s
 			umin = du + hw
 	if umax - umin < 1.2:
 		return {"points": rect, "engawa": false}
+	return {"points": _corners(rect, p, t, n, umin, umax, depth), "engawa": true}
+
+
+## Façade d'une autre maison (ou de la même, en U) qui fait face à la façade `f`,
+## entre ENGAWA_MIN_DEPTH et BRIDGE_MAX, et que le tracé (profondeur `depth`)
+## atteint à `snap` près : {dist, u0, u1} (recouvrement le long de f), ou {}.
+static func _facing_facade(f: Dictionary, umin: float, umax: float, depth: float,
+		ctx: BastideGardenContext, snap: float) -> Dictionary:
+	var p: Vector2 = f["p"]
+	var t: Vector2 = f["t"]
+	var n: Vector2 = f["n"]
+	var best := {}
+	for hi in ctx.houses.size():
+		var fp: PackedVector2Array = ctx.houses[hi]["footprint"]
+		for ei in fp.size():
+			if hi == int(f["house"]) and ei == int(f["edge"]):
+				continue
+			var a := fp[ei]
+			var b := fp[(ei + 1) % fp.size()]
+			if a.distance_to(b) < 1.8 or absf((b - a).normalized().dot(t)) < 0.995:
+				continue
+			# Sa normale sortante regarde vers la façade de départ.
+			var nb := Vector2((b - a).normalized().y, -(b - a).normalized().x)
+			if nb.dot(n) > -0.99:
+				continue
+			var dist := (a - p).dot(n)
+			if dist < ENGAWA_MIN_DEPTH + 2.0 * HOUSE_GAP or dist > BRIDGE_MAX:
+				continue
+			if depth < dist - snap or depth > dist + 1.5:
+				continue
+			var ua := (a - p).dot(t)
+			var ub := (b - p).dot(t)
+			var u0 := minf(ua, ub)
+			var u1 := maxf(ua, ub)
+			if minf(u1, umax) - maxf(u0, umin) < 1.2:
+				continue
+			if best.is_empty() or dist < float(best["dist"]):
+				best = {"dist": dist, "u0": u0, "u1": u1}
+	return best
+
+
+static func _corners(rect: PackedVector3Array, p: Vector2, t: Vector2, n: Vector2, umin: float, umax: float,
+		depth: float) -> PackedVector3Array:
 	var y := rect[0].y
 	var g := HOUSE_GAP
 	var corners: Array[Vector2] = [p + t * umin + n * g, p + t * umax + n * g, p + t * umax + n * (g + depth), p + t * umin + n * (g + depth)]
@@ -186,7 +238,7 @@ static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, s
 	var rot := PackedVector3Array()
 	for i in 4:
 		rot.append(out[(first + i) % 4])
-	return {"points": rot, "engawa": true}
+	return rot
 
 
 ## Côté du rectangle collé à une façade (-1 s'il n'y en a pas), à 0,35 m près.
@@ -195,11 +247,40 @@ static func house_side(rect: PackedVector3Array, ctx: BastideGardenContext) -> i
 	return int(f["side"]) if not f.is_empty() else -1
 
 
+## Terrasse qui relie deux façades face à face : le côté opposé à `hside` touche
+## lui aussi une maison. Renvoie ce côté, ou -1.
+static func bridge_side(rect: PackedVector3Array, ctx: BastideGardenContext, hside: int) -> int:
+	if ctx == null or hside < 0 or rect.size() != 4:
+		return -1
+	var s := (hside + 2) % 4
+	var a := Vector2(rect[s].x, rect[s].z)
+	var b := Vector2(rect[(s + 1) % 4].x, rect[(s + 1) % 4].z)
+	for h: Dictionary in ctx.houses:
+		var fp: PackedVector2Array = h["footprint"]
+		for i in fp.size():
+			var c := fp[i]
+			var d := fp[(i + 1) % fp.size()]
+			if c.distance_to(d) < 1.8:
+				continue
+			var near := 0
+			for q in [a, b]:
+				if q.distance_to(Geometry2D.get_closest_point_to_segment(q, c, d)) < HOUSE_GAP + 0.35:
+					near += 1
+			if near == 2:
+				return s
+	return -1
+
+
 ## Côté des marches : `wanted` s'il est valable, sinon à l'opposé de la maison
 ## (engawa), sinon face à la porte la plus proche, sinon le premier grand côté.
 static func entry_side(rect: PackedVector3Array, ctx: BastideGardenContext, hside: int, wanted := -1) -> int:
-	if wanted >= 0 and wanted < 4 and wanted != hside:
+	var bside := bridge_side(rect, ctx, hside)
+	if wanted >= 0 and wanted < 4 and wanted != hside and wanted != bside:
 		return wanted
+	if bside >= 0:
+		# Passerelle entre deux maisons : on y monte par un bout, celui qui regarde
+		# la porte la plus proche (ou le premier).
+		return _toward_door(rect, ctx, [(hside + 1) % 4, (hside + 3) % 4])
 	if hside >= 0:
 		return (hside + 2) % 4
 	var c := BastideStroke.centroid(rect)
@@ -225,3 +306,42 @@ static func entry_side(rect: PackedVector3Array, ctx: BastideGardenContext, hsid
 		return best
 	# Le plus long côté (le premier en cas d'égalité).
 	return 0 if rect[0].distance_to(rect[1]) >= rect[1].distance_to(rect[2]) - 0.01 else 1
+
+
+## Parmi les côtés `sides`, celui qui regarde le plus vers la porte de maison la plus
+## proche qui n'est pas contre la terrasse (le premier s'il n'y en a pas).
+static func _toward_door(rect: PackedVector3Array, ctx: BastideGardenContext, sides: Array) -> int:
+	var c := BastideStroke.centroid(rect)
+	var best: int = sides[0]
+	var best_d := 30.0
+	var target := Vector3.INF
+	for d: Dictionary in ctx.doors():
+		var dp: Vector3 = d["pos"]
+		var dd := Vector2(dp.x - c.x, dp.z - c.z).length()
+		if dd < best_d and not _inside_grown(dp, rect, 0.6):
+			best_d = dd
+			target = dp
+	if target == Vector3.INF:
+		return best
+	var to := target - c
+	to.y = 0.0
+	var best_dot := -INF
+	for s: int in sides:
+		var dot := side_normal(rect, s).dot(to.normalized())
+		if dot > best_dot:
+			best_dot = dot
+			best = s
+	return best
+
+
+static func _inside_grown(p: Vector3, rect: PackedVector3Array, m: float) -> bool:
+	var q := Vector2(p.x, p.z)
+	var flat := PackedVector2Array()
+	for v in rect:
+		flat.append(Vector2(v.x, v.z))
+	if Geometry2D.is_point_in_polygon(q, flat):
+		return true
+	for i in flat.size():
+		if q.distance_to(Geometry2D.get_closest_point_to_segment(q, flat[i], flat[(i + 1) % flat.size()])) < m:
+			return true
+	return false

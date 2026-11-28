@@ -124,4 +124,4 @@ func describe() -> Dictionary:
 	var pts := PackedVector3Array()
 	for q in poly:
 		pts.append(Vector3(q.x, 0.0, q.y))   # à plat : les voisins se posent eux-mêmes sur le relief
-	return {"kind": "wall", "points": pts, "closed": true, "thickness": BastidePlateauShape.THICK * 2.0, "plateau": true, "level": lv}
+	return {"kind": "wall", "points": pts, "closed": true, "thickness": BastidePlateauShape.INNER * 2.0, "plateau": true, "level": lv}

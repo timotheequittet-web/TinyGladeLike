@@ -41,6 +41,18 @@ enum RoofChoice { STYLE, HIP, GABLE, IRIMOYA }
 		door_facade = value
 		queue_rebuild()
 
+## Place de la porte le long de son côté (0 = premier point, 1 = second) ; -1 = au milieu.
+@export_range(-1.0, 1.0, 0.01) var door_at := -1.0:
+	set(value):
+		door_at = value
+		queue_rebuild()
+
+## Portes en plus : Vector2(côté du tracé, place 0..1), par ex. vers un engawa.
+var extra_doors: Array = []:
+	set(value):
+		extra_doors = value
+		queue_rebuild()
+
 ## Aperçu de l'intérieur dans l'éditeur (parquet, escaliers), portes ouvertes. En jeu,
 ## l'intérieur apparaît tout seul quand on s'approche en promenade (BastideInteriors).
 @export var preview_interior := false:
@@ -148,6 +160,8 @@ func build_spec() -> BastideBuildingSpec:
 		RoofChoice.IRIMOYA:
 			roof_type = BastideRoofStyle.RoofType.IRIMOYA
 	var spec := BastideBuildingSpec.from_points(pts, seed, floors, roof_type, door_facade)
+	spec.door_at = door_at
+	spec.extra_doors = extra_doors.duplicate()
 	if is_burrow():
 		spec.ground = _burrow_ground(spec.footprint)
 	return spec

@@ -52,9 +52,19 @@ static func plan(layout: BastideBuildingLayout, style: BastideStyle, ground_top 
 
 	# --- Porte et entrée -------------------------------------------------------------
 	var door_zone := PackedVector2Array()
+	var door_zones: Array = []
+	# Portes en plus (engawa) : l'escalier ne doit pas les boucher non plus.
 	for f: BastideBuildingLayout.Facade in layout.facades:
 		for o in f.openings:
-			if o.kind != Kind.DOOR or o.floor != 0:
+			if o.kind == Kind.DOOR and o.floor == 0 and not o.get("main", true):
+				var cc: float = (o.u0 + o.u1) * 0.5
+				var hw: float = (o.u1 - o.u0) * 0.5 + 0.5
+				door_zones.append(BastidePolygon.ensure_direct(PackedVector2Array([
+					_fp(f, cc - hw, -layout.wall_thickness + 0.05), _fp(f, cc + hw, -layout.wall_thickness + 0.05),
+					_fp(f, cc + hw, -layout.wall_thickness - 1.6), _fp(f, cc - hw, -layout.wall_thickness - 1.6)])))
+	for f: BastideBuildingLayout.Facade in layout.facades:
+		for o in f.openings:
+			if o.kind != Kind.DOOR or o.floor != 0 or not o.get("main", true):
 				continue
 			var c: float = (o.u0 + o.u1) * 0.5
 			var th := layout.wall_thickness
@@ -93,6 +103,7 @@ static func plan(layout: BastideBuildingLayout, style: BastideStyle, ground_top 
 
 	# --- Escaliers -------------------------------------------------------------------
 	var forbidden: Array = [door_zone] if not door_zone.is_empty() else []
+	forbidden.append_array(door_zones)
 	for k in layout.floors - 1:
 		var fl := _place_flight(layout, il, k, forbidden)
 		if fl == null:

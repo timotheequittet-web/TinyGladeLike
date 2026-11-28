@@ -95,11 +95,20 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	var gap := PackedByteArray()
 	gap.resize(n)
 	for s: Dictionary in stairs:
+		# Le mur s'ouvre sur toute la largeur de l'escalier et de ses limons ; les
+		# limons s'élargissent jusqu'aux bouts du mur, pour ne laisser aucun creux.
+		var reach := float(s["hw"]) + 0.42
 		for i in n:
-			var mid := (poly[i] + poly[(i + 1) % n]) * 0.5
-			var rel: Vector2 = mid - s["x"]
-			if absf(rel.dot(s["t"])) < float(s["hw"]) + 0.45 and absf(rel.dot(s["n"])) < 1.5:
+			var a: Vector2 = poly[i] - s["x"]
+			var b: Vector2 = poly[(i + 1) % n] - s["x"]
+			var ta := a.dot(s["t"])
+			var tb := b.dot(s["t"])
+			if absf(a.dot(s["n"])) > 2.0 and absf(b.dot(s["n"])) > 2.0:
+				continue
+			if minf(ta, tb) < float(s["hw"]) + 0.42 and maxf(ta, tb) > -float(s["hw"]) - 0.42:
 				gap[i] = 1
+				reach = maxf(reach, maxf(absf(ta), absf(tb)) + 0.1)
+		s["cheek"] = reach
 
 	# Sommets du mur : intérieur, sommet extérieur, pied (avec le fruit).
 	var top := PackedFloat32Array()
@@ -250,9 +259,10 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 		# Limons : murets de pierre de part et d'autre, en gradins.
 		for side in [-1.0, 1.0]:
 			var e0: Vector2 = x + t * side * hw
-			var e1: Vector2 = x + t * side * (hw + 0.42)
+			var e1: Vector2 = x + t * side * float(s.get("cheek", hw + 0.42))
 			var ck: Array = []
-			for yy in [low, y + 0.5]:
+			var cy := maxf(y + 0.5, level + CAP) if a < THICK else y + 0.5
+			for yy in [low, cy]:
 				for q: Vector2 in [e0 + nn * a, e1 + nn * a, e1 + nn * b, e0 + nn * b]:
 					ck.append(L.call(q.x, yy, q.y))
 			mb.add_block(ROLE_STONE, ck, 0.03, 0.01, stone, mortar)

@@ -51,6 +51,10 @@ func _run() -> void:
 		{"kind": "house", "seed": 31, "style": JP, "door": 3, "points": [[7, 0, -13], [15, 0, -13], [15, 0, -6], [7, 0, -6]]},
 		{"kind": "house", "seed": 7, "style": JP, "door": 2, "points": [[-8, 0, -20], [3, 0, -20], [3, 0, -14], [-8, 0, -14]]},
 		{"kind": "house", "seed": 44, "style": JP, "door": 0, "points": [[14, 0, 4], [22, 0, 4], [22, 0, 10], [14, 0, 10]]},
+		{"kind": "pond", "seed": 9, "style": JP, "closed": true, "pond_kind": 0,
+			"points": [[21, 0, -19], [28.5, 0, -18], [28, 0, -7], [21.5, 0, -8]]},
+		{"kind": "farm", "seed": 58, "style": JP, "closed": true, "farm_kind": 0,
+			"points": [[-28.5, 0, -21], [-23, 0, -21], [-23, 0, -3], [-28.5, 0, -3]]},
 		{"kind": "plants", "seed": 21, "style": JP, "points": [[-8, 0, -4]]},
 		{"kind": "plants", "seed": 27, "style": JP, "points": [[6, 0, 6]]},
 	]
@@ -70,12 +74,18 @@ func _run() -> void:
 	for i in 120:
 		await process_frame
 	var views := [
+		[Vector3(5, g + 6.5, 9), Vector3(0, g + 1.5, 17), 60.0, "z_haut_escalier"],
+		[Vector3(34, g + 12, 6), Vector3(24, g + 3, -12), 60.0, "z_etang"],
+		[Vector3(-34, g + 12, 8), Vector3(-26, g + 3, -12), 60.0, "z_champ"],
+		[Vector3(-4, g + 1.7, 21), Vector3(0, g + 2, 14), 65.0, "z_pied_escalier"],
 		[Vector3(24, g + 14, 30), Vector3(0, g + 5, 0), 55.0, "ville"],
 		[Vector3(38, g + 26, 52), Vector3(-2, g + 5, -6), 50.0, "ensemble"],
 		[Vector3(6, g + 3.5, 32), Vector3(0, g + 6, 2), 60.0, "escaliers"],
 		[Vector3(-4, g + 12.5, 2), Vector3(2, g + 9, -14), 62.0, "haut"],
 		[Vector3(-40, g + 6, 20), Vector3(-20, g + 3, 0), 55.0, "mur"],
 	]
+	if OS.get_environment("ONLY_Z") != "":
+		views = views.filter(func(v3: Array) -> bool: return String(v3[3]).begins_with("z_"))
 	for v2: Array in views:
 		cam.fov = v2[2]
 		cam.look_at_from_position(v2[0], v2[1])

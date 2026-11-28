@@ -76,7 +76,7 @@ func _make_job() -> Callable:
 	var col := generate_collision
 	var terrain := BastideTerrain.find(self)
 	# Le sol d'origine (sans étang) : le niveau d'eau ne dépend pas de l'étang lui-même.
-	var field := terrain.base_field if terrain else null
+	var field := terrain.natural_field() if terrain else null
 	var xf := Transform3D(global_transform.basis.orthonormalized(), global_transform.origin) if is_inside_tree() else Transform3D.IDENTITY
 	return func() -> BastideBuildResult: return BastidePondBuilder.build(pts, s, k, st, ctx, field, xf, col)
 

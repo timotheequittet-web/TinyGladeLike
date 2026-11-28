@@ -73,7 +73,7 @@ func _make_job() -> Callable:
 	var col := generate_collision
 	var terrain := BastideTerrain.find(self)
 	# Le relief d'origine : le champ ne se cale pas sur son propre creusement.
-	var field := terrain.base_field if terrain else null
+	var field := terrain.natural_field() if terrain else null
 	var xf := Transform3D(global_transform.basis.orthonormalized(), global_transform.origin) if is_inside_tree() else Transform3D.IDENTITY
 	return func() -> BastideBuildResult: return BastideFarmBuilder.build(pts, s, k, st, ctx, field, xf, col)
 

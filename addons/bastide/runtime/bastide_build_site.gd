@@ -148,7 +148,7 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 		node.collision_layer = structure_layer
 		if animate:
 			_rise(node)
-		if r.get("kind", "") == "terrace":
+		if r.get("kind", "") in ["terrace", "house"]:
 			_sync_engawa_doors()
 		structure_added.emit(id)
 		return
@@ -160,7 +160,7 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 	configure(node, r)
 	if animate:
 		_settle(node)
-	if r.get("kind", "") == "terrace":
+	if r.get("kind", "") in ["terrace", "house"]:
 		_sync_engawa_doors()
 	structure_changed.emit(id)
 
@@ -238,7 +238,7 @@ func adopt(id: int, node: BastideStructure, rec: Dictionary) -> void:
 	tw.tween_callback(func() -> void: node.mesh_casts_shadow = true).set_delay(0.12)
 	_settle(node)
 	_puff(r)
-	if r.get("kind", "") == "terrace":
+	if r.get("kind", "") in ["terrace", "house"]:
 		_sync_engawa_doors()
 	structure_added.emit(id)
 
@@ -454,15 +454,19 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 				main = Transform3D(b.transform.basis.orthonormalized(), b.position) * (d["pos"] as Vector3)
 		main.y = 0.0
 	var extra := engawa_doors(rec, main)
+	var neighbours := _linked_houses(rec)
+	extra.append_array(neighbours["doors"])
 	if extra != b.extra_doors:
 		b.extra_doors = extra
 	var covered := _hugging_terraces(rec)
+	var only_terraces := covered.duplicate()
+	covered.append_array(neighbours["polys"])
 	if covered != b.covered_by:
 		b.covered_by = covered
 	# Terrasse devant la porte principale : la porte se centre sur elle.
 	var aligned := Vector2(-1, -1)
 	if main != Vector3.INF:
-		for tp: PackedVector3Array in covered:
+		for tp: PackedVector3Array in only_terraces:
 			if not _near_poly(main, tp, 0.9):
 				continue
 			var best := -1
@@ -484,6 +488,50 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 			break
 	if aligned != b.door_aligned:
 		b.door_aligned = aligned
+
+
+## Maisons accolées : un passage entre les deux, au milieu du mur commun.
+## {doors: [Vector2(côté, place)], polys: [contours des voisines]}.
+func _linked_houses(house: Dictionary) -> Dictionary:
+	var doors: Array = []
+	var polys: Array = []
+	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
+	if hp.size() < 3:
+		return {"doors": doors, "polys": polys}
+	for id in _records:
+		var o: Dictionary = _records[id]
+		if o.get("kind", "") != "house" or o == house:
+			continue
+		var op: PackedVector3Array = o["points"]
+		if op == hp:
+			continue
+		var linked := false
+		for i in hp.size():
+			var a := Vector2(hp[i].x, hp[i].z)
+			var b := Vector2(hp[(i + 1) % hp.size()].x, hp[(i + 1) % hp.size()].z)
+			var L := a.distance_to(b)
+			if L < 1.5:
+				continue
+			var dir := (b - a) / L
+			var nrm := Vector2(-dir.y, dir.x)
+			for j in op.size():
+				var c := Vector2(op[j].x, op[j].z)
+				var d := Vector2(op[(j + 1) % op.size()].x, op[(j + 1) % op.size()].z)
+				if absf(dir.cross((d - c).normalized())) > 0.03:
+					continue
+				if absf((c - a).dot(nrm)) > 0.12 or absf((d - a).dot(nrm)) > 0.12:
+					continue
+				# Recouvrement des deux murs le long de la façade.
+				var t0 := maxf(0.0, minf((c - a).dot(dir), (d - a).dot(dir)))
+				var t1 := minf(L, maxf((c - a).dot(dir), (d - a).dot(dir)))
+				if t1 - t0 < 2.0:
+					continue
+				doors.append(Vector2(i, snappedf((t0 + t1) * 0.5 / L, 0.01)))
+				linked = true
+		if linked:
+			polys.append(op)
+	doors.sort()
+	return {"doors": doors, "polys": polys}
 
 
 ## Un engawa posé, bougé ou retiré : les maisons voisines ouvrent (ou referment) une porte.
@@ -557,7 +605,7 @@ func _remove(id: int, animate: bool) -> void:
 	_live.erase(id)
 	_nodes.erase(id)
 	_records.erase(id)
-	if rec != null and (rec as Dictionary).get("kind", "") == "terrace":
+	if rec != null and (rec as Dictionary).get("kind", "") in ["terrace", "house"]:
 		_sync_engawa_doors()
 	if node == null:
 		return

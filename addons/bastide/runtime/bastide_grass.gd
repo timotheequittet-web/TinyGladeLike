@@ -495,9 +495,9 @@ func _draw_mask() -> void:
 	for d: Dictionary in ctx.paths:
 		_line(d["points"], xf, float(d["width"]) + 0.7, 1.0, k, false)
 	for d: Dictionary in ctx.walls:
-		# Un palier garde son herbe jusqu'au couronnement : seul le pied du mur est ras.
+		# Palier : pas d'herbe sous le chemin de ronde dallé (elle percerait les dalles).
 		if d.get("plateau", false):
-			_line(d["points"], xf, 0.4, 0.2, k, true)
+			_line(d["points"], xf, BastidePlateauShape.INNER * 2.0, 1.0, k, true)
 			continue
 		_line(d["points"], xf, float(d["thickness"]), 0.6, k, bool(d["closed"]))
 	for d: Dictionary in ctx.fences:

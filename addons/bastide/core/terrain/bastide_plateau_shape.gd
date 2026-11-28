@@ -116,6 +116,7 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	var outer := PackedVector2Array()
 	var base := PackedVector2Array()
 	var inner := PackedVector2Array()
+	var cope := PackedVector2Array()
 	top.resize(n)
 	foot.resize(n)
 	for i in n:
@@ -128,7 +129,8 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 		foot[i] = minf(g, t) - 0.35
 		outer.append(o)
 		base.append(poly[i] - m * (THICK + BATTER * maxf(t - foot[i], 0.0)))
-		inner.append(poly[i] + m * 0.12)
+		inner.append(poly[i] + m * INNER)
+		cope.append(poly[i] + m * 0.12)
 	for i in n:
 		if gap[i] == 1:
 			continue
@@ -141,9 +143,18 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 				L.call(base[j].x, foot[j], base[j].y), L.call(base[i].x, foot[i], base[i].y),
 				inv.basis * Vector3(out_n.x, 0.15, out_n.y), col, col, col, col)
 		# Dessus du mur (sous le couronnement), et retour intérieur si le sol monte au-delà.
-		mb.add_quad(ROLE_STONE, L.call(inner[i].x, top[i] - 0.02, inner[i].y), L.call(inner[j].x, top[j] - 0.02, inner[j].y),
+		mb.add_quad(ROLE_STONE, L.call(cope[i].x, top[i] - 0.02, cope[i].y), L.call(cope[j].x, top[j] - 0.02, cope[j].y),
 				L.call(outer[j].x, top[j], outer[j].y), L.call(outer[i].x, top[i], outer[i].y),
 				inv.basis * Vector3.UP, Color(col, 1.0), Color(col, 1.0), Color(col, 1.0), Color(col, 1.0))
+		# Chemin de ronde dallé côté palier : il couvre la bande où le relief (mailles
+		# d'1 m) redescend vers le mur, pour qu'aucune fente ne s'ouvre au bord.
+		var slab := Color(cap_col.darkened(0.1 + BastideRng.randf_at(seed, "dalle", i) * 0.08), 1.0)
+		var sk: Array = []
+		for yy in [level - 0.6, minf(top[i], top[j]) + 0.03]:
+			for q: Vector2 in [inner[i] + (inner[j] - inner[i]) * 0.015, inner[j] - (inner[j] - inner[i]) * 0.015,
+					cope[j] + (cope[i] - cope[j]) * 0.015, cope[i] + (cope[j] - cope[i]) * 0.015]:
+				sk.append(L.call(q.x, yy, q.y))
+		mb.add_block(ROLE_STONE, sk, 0.03, 0.006, slab, mortar)
 		if top[i] > level + 0.1 or top[j] > level + 0.1:
 			mb.add_quad(ROLE_STONE, L.call(inner[i].x, level - 0.3, inner[i].y), L.call(inner[j].x, level - 0.3, inner[j].y),
 					L.call(inner[j].x, top[j], inner[j].y), L.call(inner[i].x, top[i], inner[i].y),
@@ -153,7 +164,7 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 		var jit := BastideRng.signed_at(seed, "chaperon", i) * 0.03
 		var kk: Array = []
 		for yy in [ct - 0.06, ct + CAP + jit]:
-			for q: Vector2 in [inner[i] + (inner[j] - inner[i]) * 0.02, inner[j] - (inner[j] - inner[i]) * 0.02,
+			for q: Vector2 in [cope[i] + (cope[j] - cope[i]) * 0.02, cope[j] - (cope[j] - cope[i]) * 0.02,
 					outer[j] + (outer[i] - outer[j]) * 0.02 - out_n * 0.06, outer[i] + (outer[j] - outer[i]) * 0.02 - out_n * 0.06]:
 				kk.append(L.call(q.x, yy, q.y))
 		var tint := BastideRng.signed_at(seed, "teinte", i) * 0.06
@@ -181,6 +192,9 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	res.stats = {"segments": n, "stairs": stairs.size(), "triangles": mb.triangle_count}
 	return res
 
+
+## Largeur du chemin de ronde côté palier (couvre une maille de relief en diagonale).
+const INNER := 1.45
 
 const ROLE_STONE := &"stone"
 const ROLE_LEAF := &"leaf"
@@ -268,6 +282,15 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 			mb.add_block(ROLE_STONE, ck, 0.03, 0.01, stone, mortar)
 			if coll:
 				coll.add_box(ck)
+	# Palier dallé en haut des marches, jusqu'au chemin de ronde : pas de creux derrière.
+	var cw := float(s.get("cheek", hw + 0.42))
+	var lk: Array = []
+	for yy in [level - 0.6, level + 0.03]:
+		for q: Vector2 in [x - t * cw - nn * INNER, x + t * cw - nn * INNER, x + t * cw + nn * (start + 0.02), x - t * cw + nn * (start + 0.02)]:
+			lk.append(L.call(q.x, yy, q.y))
+	mb.add_block(ROLE_STONE, lk, 0.03, 0.006, Color(cap_col.darkened(0.08), 1.0), mortar)
+	if coll:
+		coll.add_box(lk)
 	# Deux lanternes de pierre au pied, une de chaque côté.
 	var foot_d := start + count * RUN + 0.55
 	for side in [-1.0, 1.0]:

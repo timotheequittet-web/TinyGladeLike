@@ -9,9 +9,9 @@ extends BastideStructure
 ## Dans l'éditeur : comme un BastideWall (points de la Path3D, `closed` sur la courbe
 ## pour une enceinte). En jeu : set_points().
 
-enum Variant { STONE, BAMBOO }
+enum Variant { STONE, BAMBOO, HEDGE, WOOD }
 
-## Pierres sèches (muret bas) ou bambou (claire-voie).
+## Pierres sèches (muret bas), bambou (claire-voie), haie ou barrière de bois.
 @export var variant := Variant.STONE:
 	set(value):
 		variant = value

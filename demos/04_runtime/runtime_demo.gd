@@ -363,6 +363,8 @@ func _build_ui() -> void:
 			func() -> void: tool.wall_variant = BastideBuildTool.WallVariant.DRY_STONE, true)
 	_variant_buttons[BastideBuildTool.WallVariant.BAMBOO] = _button(vhb, "Bambou",
 			func() -> void: tool.wall_variant = BastideBuildTool.WallVariant.BAMBOO, true)
+	_variant_buttons[BastideBuildTool.WallVariant.WOOD] = _button(vhb, "Barrière en bois",
+			func() -> void: tool.wall_variant = BastideBuildTool.WallVariant.WOOD, true)
 
 	# Sortes de forêt (touche V en mode Forêt), au même endroit.
 	_forest_panel = PanelContainer.new()

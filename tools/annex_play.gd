@@ -100,9 +100,48 @@ func _run() -> void:
 				var qq := Vector2(q.x, q.z)
 				touch = minf(touch, qq.distance_to(Geometry2D.get_closest_point_to_segment(qq, Vector2(bp[i].x, bp[i].z), Vector2(bp[(i + 1) % bp.size()].x, bp[(i + 1) % bp.size()].z))))
 		check(touch < 0.05, "elle est collée contre sa façade (%.2f m)" % touch)
+		await _wait(2.0)
+		var bn := site.node_of(big) as BastideBuilding
+		var an := site.node_of(nid) as BastideBuilding
+		var linked_big := bn.extra_doors.size()
+		check(an.extra_doors.size() == 1, "l'annexe a une porte vers la maison (%s)" % [an.extra_doors])
+		check(linked_big >= 1, "et la maison une porte vers l'annexe (%s)" % [bn.extra_doors])
+		var da: Array = an.last_anchors.get("doors", [])
+		var db: Array = bn.last_anchors.get("doors", [])
+		var close := INF
+		for x: Dictionary in da:
+			for y: Dictionary in db:
+				close = minf(close, (an.transform * (x["pos"] as Vector3)).distance_to(bn.transform * (y["pos"] as Vector3)))
+		check(close < 0.6, "les deux portes se font face (%.2f m)" % close)
 		tool.select(-1)
 		await _wait(1.0)
 		await _shot("annexe")
+
+		print("Copier-coller")
+		tool.select(nid)
+		var spot := c + Vector3(-16, 0, -10)
+		_mouse("move", _screen(spot))
+		await _wait(0.3)
+		var bef := site.ids().duplicate()
+		var kc := InputEventKey.new()
+		kc.keycode = KEY_C
+		kc.ctrl_pressed = true
+		kc.pressed = true
+		root.push_input(kc)
+		await process_frame
+		var kv := InputEventKey.new()
+		kv.keycode = KEY_V
+		kv.ctrl_pressed = true
+		kv.pressed = true
+		root.push_input(kv)
+		await _wait(2.0)
+		var pid := _new_id(bef)
+		check(pid >= 0, "Ctrl+C puis Ctrl+V colle une copie")
+		if pid >= 0:
+			var pr: Dictionary = site.get_record(pid)
+			check(pr["kind"] == "house" and int(pr["floors"]) == 1, "la même annexe à un étage")
+			check(BastideStroke.centroid(pr["points"]).distance_to(spot) < 2.0, "sous la souris")
+			check(tool.selected == pid, "et sélectionnée")
 
 	print("Une barrière de bois")
 	tool.wall_variant = BastideBuildTool.WallVariant.WOOD

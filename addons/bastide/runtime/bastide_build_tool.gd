@@ -309,6 +309,43 @@ func delete_selected() -> void:
 	removed.emit(before["kind"])
 
 
+# --- Copier-coller -----------------------------------------------------------------
+
+var _clipboard := {}
+
+
+## Ctrl+C : garde une copie de la structure sélectionnée.
+func copy_selected() -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	_clipboard = (site.get_record(selected) as Dictionary).duplicate(true)
+	hint_changed.emit("Copiée  ·  Ctrl+V pour la coller sous la souris")
+
+
+## Ctrl+V : colle la copie sous la souris (elle ne rentre pas dans une maison).
+func paste() -> void:
+	if _clipboard.is_empty() or _state != _State.IDLE:
+		return
+	var rec := _clipboard.duplicate(true)
+	var pts: PackedVector3Array = rec["points"]
+	var c := BastideStroke.centroid(pts)
+	var off := _last_ground - c
+	off.y = 0.0
+	rec["points"] = _shift(pts, off)
+	if rec["kind"] in ["house", "terrace"]:
+		var R := BastideOrientationRules
+		var m := R.slide_magnet(R.flat(rec["points"]), _house_footprints(-1))
+		rec["points"] = _shift(rec["points"], Vector3(m.x, 0.0, m.y))
+		for fp: PackedVector2Array in _house_footprints(-1):
+			if R.overlaps(R.flat(rec["points"]), fp):
+				hint_changed.emit("Pas de place ici : elle toucherait une maison")
+				return
+	var id := site.new_id()
+	_commit("Coller", [[id, null, rec]], true)
+	placed.emit(rec["kind"])
+	select(id)
+
+
 ## Nouvelle variation (seed) pour la structure sélectionnée.
 func reroll_selected() -> void:
 	if selected < 0 or not site.has(selected):
@@ -786,6 +823,10 @@ func _on_key(k: InputEventKey) -> void:
 				else: undo()
 			KEY_Y:
 				redo()
+			KEY_C:
+				copy_selected()
+			KEY_V:
+				paste()
 			_:
 				handled = false
 	else:
@@ -1784,8 +1825,8 @@ func current_hint() -> String:
 		if _rot_blocked:
 			return "Elle toucherait une autre maison : on reste là  ·  Maj + molette dans l'autre sens"
 		if kind == "house":
-			return "%s  ·  glisser : déplacer  ·  G : autre silhouette  ·  + / − : étages  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer" % selected_silhouette_name().capitalize()
-		return "Glisser : déplacer  ·  poignées : retoucher  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer"
+			return "%s  ·  glisser : déplacer  ·  Ctrl+C / V : copier  ·  G : autre silhouette  ·  + / − : étages  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer" % selected_silhouette_name().capitalize()
+		return "Glisser : déplacer  ·  Ctrl+C / Ctrl+V : copier  ·  poignées : retoucher  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer"
 	if _hover >= 0:
 		return "Clic : sélectionner"
 	match mode:

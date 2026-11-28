@@ -37,9 +37,9 @@ extends Node3D
 ## Le nœud ne contient aucune règle de génération : il fabrique des records et les
 ## confie au BastideBuildSite, qui fait le reste.
 
-enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM }
+enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL }
 ## Variantes du mode MUR.
-enum WallVariant { ROOFED, DRY_STONE, BAMBOO }
+enum WallVariant { ROOFED, DRY_STONE, BAMBOO, WOOD }
 
 signal mode_changed(mode: Mode)
 signal variant_changed(variant: WallVariant)
@@ -86,6 +86,7 @@ signal history_changed(can_undo: bool, can_redo: bool)
 		_emit_hint()
 ## Surface minimale d'une forêt (m²).
 @export var forest_min_area := 60.0
+@export var hill_min_area := 25.0
 ## Sorte des étangs tracés en mode ÉTANG (voir BastidePondBuilder.Kind).
 @export var pond_kind := BastidePondBuilder.Kind.GARDEN:
 	set(value):
@@ -134,7 +135,7 @@ const DRAG_THRESHOLD := 6.0
 const FREEZE_DIST := 4.0
 const HANDLE_PICK_RADIUS := 17.0
 
-enum _State { IDLE, PRESSING, DRAWING, DRAGGING }
+enum _State { IDLE, PRESSING, DRAWING, DRAGGING, MOVING }
 var _state := _State.IDLE
 var _press_screen := Vector2.ZERO
 var _press_ground := Vector3.ZERO
@@ -149,6 +150,7 @@ var _raw := PackedVector3Array()
 var _frozen := PackedVector3Array()
 var _frozen_at := 0
 var _merge_id := -1
+var _annex_of := -1  # maison contre laquelle on accole une annexe (-1 : aucune)
 
 # Sélection, survol, poignées.
 var selected := -1
@@ -185,6 +187,16 @@ var _rot_blocked := false
 # Structures tournées depuis le début de la rotation en cours : id -> record d'avant.
 # Les crans s'appliquent tout de suite, l'historique ne reçoit qu'une action à la fin.
 var _rot_pending := {}
+var _rot_live_token := 0
+
+# Déplacement de la sélection (glisser la structure sélectionnée).
+var _press_on_selected := false
+var _move_ids: Array = []
+var _move_before := {}  # id -> record avant le déplacement
+var _move_start := Vector3.ZERO
+var _move_applied := Vector3.ZERO
+var _move_blocked := false
+var _move_snapped := false
 
 
 func _ready() -> void:
@@ -295,6 +307,43 @@ func delete_selected() -> void:
 	var before: Dictionary = site.get_record(id)
 	_commit("Supprimer", [[id, before, null]], true)
 	removed.emit(before["kind"])
+
+
+# --- Copier-coller -----------------------------------------------------------------
+
+var _clipboard := {}
+
+
+## Ctrl+C : garde une copie de la structure sélectionnée.
+func copy_selected() -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	_clipboard = (site.get_record(selected) as Dictionary).duplicate(true)
+	hint_changed.emit("Copiée  ·  Ctrl+V pour la coller sous la souris")
+
+
+## Ctrl+V : colle la copie sous la souris (elle ne rentre pas dans une maison).
+func paste() -> void:
+	if _clipboard.is_empty() or _state != _State.IDLE:
+		return
+	var rec := _clipboard.duplicate(true)
+	var pts: PackedVector3Array = rec["points"]
+	var c := BastideStroke.centroid(pts)
+	var off := _last_ground - c
+	off.y = 0.0
+	rec["points"] = _shift(pts, off)
+	if rec["kind"] in ["house", "terrace"]:
+		var R := BastideOrientationRules
+		var m := R.slide_magnet(R.flat(rec["points"]), _house_footprints(-1))
+		rec["points"] = _shift(rec["points"], Vector3(m.x, 0.0, m.y))
+		for fp: PackedVector2Array in _house_footprints(-1):
+			if R.overlaps(R.flat(rec["points"]), fp):
+				hint_changed.emit("Pas de place ici : elle toucherait une maison")
+				return
+	var id := site.new_id()
+	_commit("Coller", [[id, null, rec]], true)
+	placed.emit(rec["kind"])
+	select(id)
 
 
 ## Nouvelle variation (seed) pour la structure sélectionnée.
@@ -417,7 +466,7 @@ func cycle_farm_kind() -> void:
 ## Variante suivante du mode MUR (et passe en mode MUR).
 func cycle_wall_variant() -> void:
 	mode = Mode.WALL
-	wall_variant = ((int(wall_variant) + 1) % 3) as WallVariant
+	wall_variant = ((int(wall_variant) + 1) % 4) as WallVariant
 
 
 func cancel_draft() -> void:
@@ -427,6 +476,7 @@ func cancel_draft() -> void:
 	if _merge_id >= 0 and site.node_of(_merge_id):
 		site.node_of(_merge_id).visible = true
 	_merge_id = -1
+	_annex_of = -1
 	_raw.clear()
 	_ink_mesh.clear_surfaces()
 	if _state == _State.DRAWING or _state == _State.PRESSING:
@@ -527,17 +577,12 @@ func rotate_selected(dir: int) -> void:
 	after["points"] = R.rotate_points(pts, pivot, a)
 	var changes: Array = [[selected, before, after]]
 	var moved := {selected: true}
-	if kind == "house":
-		var fp := R.flat(pts)
-		for id in site.ids():
-			if id == selected:
-				continue
-			var rec: Dictionary = site.get_record(id)
-			if rec["kind"] == "terrace" and _hugs(R.flat(rec["points"]), fp):
-				var r2 := rec.duplicate(true)
-				r2["points"] = R.rotate_points(rec["points"], pivot, a)
-				changes.append([id, rec, r2])
-				moved[id] = true
+	for id: int in _followers(selected):
+		var rec: Dictionary = site.get_record(id)
+		var r2 := rec.duplicate(true)
+		r2["points"] = R.rotate_points(rec["points"], pivot, a)
+		changes.append([id, rec, r2])
+		moved[id] = true
 	if kind == "house" or kind == "terrace":
 		for id in site.ids():
 			if moved.has(id):
@@ -562,10 +607,23 @@ func rotate_selected(dir: int) -> void:
 	_rot_total += a
 	_rot_last_ms = now
 	# Les crans d'une même rotation s'annulent d'un seul Ctrl+Z (voir _flush_rotation).
+	# Pendant la rotation, on tourne seulement les nœuds (rien n'est régénéré) ;
+	# la génération complète se fait quand la molette s'arrête.
+	var ids: Array = []
+	var recs: Array = []
 	for ch: Array in changes:
 		if not _rot_pending.has(ch[0]):
 			_rot_pending[ch[0]] = ch[1]
-		site.apply_record(ch[0], ch[2], true)
+		ids.append(ch[0])
+		recs.append(ch[2])
+	var piv := Vector3(pivot.x, 0.0, pivot.z)
+	var turn := Basis(Vector3.UP, -a)
+	site.move_live(ids, recs, Transform3D(turn, piv - turn * piv))
+	_rot_live_token += 1
+	var live_token := _rot_live_token
+	get_tree().create_timer(0.3).timeout.connect(func() -> void:
+		if live_token == _rot_live_token and _state == _State.IDLE:
+			site.end_live())
 	_refresh_look(site.node_of(selected))
 	_rebuild_handles()
 	history_changed.emit(true, false)
@@ -576,6 +634,7 @@ func rotate_selected(dir: int) -> void:
 
 ## Range la rotation en cours dans l'historique (une seule action pour tous ses crans).
 func _flush_rotation() -> void:
+	site.end_live()
 	if _rot_pending.is_empty():
 		return
 	var changes: Array = []
@@ -596,6 +655,111 @@ func _hugs(t: PackedVector2Array, house: PackedVector2Array) -> bool:
 		if d < BastideTerraceRules.HOUSE_GAP + 0.35:
 			touching += 1
 	return touching >= 2
+
+
+## Structures qui suivent `id` quand on la tourne ou la déplace : les engawa d'une maison.
+func _followers(id: int) -> Array:
+	var out: Array = []
+	var rec: Dictionary = site.get_record(id)
+	if rec["kind"] != "house":
+		return out
+	var fp := BastideOrientationRules.flat(rec["points"])
+	for other in site.ids():
+		if other == id:
+			continue
+		var r: Dictionary = site.get_record(other)
+		if r["kind"] == "terrace" and _hugs(BastideOrientationRules.flat(r["points"]), fp):
+			out.append(other)
+	return out
+
+
+# --- Déplacer -------------------------------------------------------------------
+# On attrape la structure sélectionnée et on la fait glisser : seul le nœud bouge
+# pendant le geste (aucune régénération), la génération complète se fait au
+# relâchement. Une maison emmène ses engawa, s'aimante sur l'alignement des façades
+# voisines et ne passe pas à travers une autre maison.
+
+func _start_move() -> void:
+	_flush_rotation()
+	_state = _State.MOVING
+	_move_ids = [selected] + _followers(selected)
+	_move_before = {}
+	for id: int in _move_ids:
+		_move_before[id] = site.get_record(id)
+	_move_start = _press_ground
+	_move_applied = Vector3.ZERO
+	_move_blocked = false
+	_move_snapped = false
+	_cursor.visible = false
+	_emit_hint()
+
+
+func _continue_move(g: Vector3) -> void:
+	if not site.has(selected):
+		return
+	var R := BastideOrientationRules
+	var off := g - _move_start
+	off.y = 0.0
+	var main: Dictionary = _move_before[selected]
+	var kind: String = main["kind"]
+	var others := _house_footprints(selected)
+	var snapped := false
+	if kind in ["house", "terrace", "torii"]:
+		var m := R.slide_magnet(R.flat(_shift(main["points"], off)), others)
+		snapped = m != Vector2.ZERO
+		off += Vector3(m.x, 0.0, m.y)
+	var recs: Array = []
+	for id: int in _move_ids:
+		var r: Dictionary = (_move_before[id] as Dictionary).duplicate(true)
+		r["points"] = _shift(r["points"], off)
+		recs.append(r)
+	if kind == "house" or kind == "terrace":
+		for r: Dictionary in recs:
+			if r["kind"] == "torii":
+				continue
+			var fp := R.flat(r["points"])
+			for ofp: PackedVector2Array in others:
+				if R.overlaps(fp, ofp):
+					# Bloqué : on reste à la dernière place valable.
+					if not _move_blocked:
+						_move_blocked = true
+						_emit_hint()
+					return
+	var changed := _move_blocked or snapped != _move_snapped
+	_move_blocked = false
+	_move_snapped = snapped
+	var step := off - _move_applied
+	if step.length_squared() > 1e-8:
+		site.move_live(_move_ids, recs, Transform3D(Basis(), step))
+		_move_applied = off
+		_rebuild_handles()
+	if changed:
+		_emit_hint()
+
+
+func _finish_move() -> void:
+	_state = _State.IDLE
+	var changes: Array = []
+	if _move_applied.length_squared() > 1e-8:
+		for id: int in _move_ids:
+			if site.has(id):
+				changes.append([id, _move_before[id], site.get_record(id)])
+	site.end_live(not changes.is_empty())
+	if not changes.is_empty():
+		_commit("Déplacer", changes, false)
+		edited.emit()
+	_move_ids = []
+	_move_before = {}
+	_move_blocked = false
+	_emit_hint()
+
+
+static func _shift(pts: PackedVector3Array, off: Vector3) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(pts.size())
+	for i in pts.size():
+		out[i] = pts[i] + off
+	return out
 
 
 ## Arc d'encre autour de la structure qui tourne, qui s'efface tout seul.
@@ -659,6 +823,10 @@ func _on_key(k: InputEventKey) -> void:
 				else: undo()
 			KEY_Y:
 				redo()
+			KEY_C:
+				copy_selected()
+			KEY_V:
+				paste()
 			_:
 				handled = false
 	else:
@@ -693,6 +861,8 @@ func _on_key(k: InputEventKey) -> void:
 					mode = Mode.POND
 				elif k.keycode == KEY_H:
 					mode = Mode.FARM
+				elif k.keycode == KEY_K:
+					mode = Mode.HILL
 				elif k.keycode == KEY_R:
 					reroll_selected()
 				elif k.keycode == KEY_G:
@@ -719,6 +889,7 @@ func _on_press(screen: Vector2) -> void:
 	var g: Variant = _ground(screen)
 	if g == null:
 		return
+	_press_on_selected = selected >= 0 and _hover == selected and site.has(selected) and mode != Mode.TORII
 	_state = _State.PRESSING
 	_press_screen = screen
 	_press_ground = g
@@ -738,18 +909,25 @@ func _on_motion(screen: Vector2) -> void:
 				elif _draft:
 					cancel_draft()
 		_State.PRESSING:
-			if mode == Mode.TORII:
+			if mode == Mode.TORII and not _press_on_selected:
 				if g != null:
 					_torii_preview(g)
 			elif screen.distance_to(_press_screen) > DRAG_THRESHOLD and g != null:
-				_start_draw()
-				_continue_draw(g)
+				if _press_on_selected:
+					_start_move()
+					_continue_move(g)
+				else:
+					_start_draw()
+					_continue_draw(g)
 		_State.DRAWING:
 			if g != null:
 				_continue_draw(g)
 		_State.DRAGGING:
 			if g != null:
 				_continue_handle_drag(g)
+		_State.MOVING:
+			if g != null:
+				_continue_move(g)
 
 
 func _on_release(screen: Vector2) -> void:
@@ -768,7 +946,10 @@ func _on_release(screen: Vector2) -> void:
 			_finish_draw()
 		_State.DRAGGING:
 			_finish_handle_drag()
+		_State.MOVING:
+			_finish_move()
 	_state = _State.IDLE
+	_press_on_selected = false
 
 
 # --- Tracé ----------------------------------------------------------------------
@@ -783,6 +964,7 @@ func _start_draw() -> void:
 	_frozen_at = 0
 	_draft_rec = _new_record(_draw_kind())
 	_merge_id = -1
+	_annex_of = -1
 	_emit_hint()
 
 
@@ -805,6 +987,8 @@ func _draw_kind() -> String:
 			return "pond"
 		Mode.FARM:
 			return "farm"
+		Mode.HILL:
+			return "hill"
 	return "wall" if wall_variant == WallVariant.ROOFED else "fence"
 
 
@@ -819,7 +1003,7 @@ func _new_record(kind: String) -> Dictionary:
 		"style": style.resource_path,
 	}
 	if kind == "fence":
-		rec["variant"] = 1 if wall_variant == WallVariant.BAMBOO else 0
+		rec["variant"] = {WallVariant.BAMBOO: 1, WallVariant.WOOD: BastideGardenStyle.FenceKind.WOOD}.get(wall_variant, 0)
 	if kind == "terrace":
 		rec["entry"] = -1
 	if kind == "forest":
@@ -830,6 +1014,8 @@ func _new_record(kind: String) -> Dictionary:
 		rec["closed"] = true
 	if kind == "farm":
 		rec["farm_kind"] = int(farm_kind)
+		rec["closed"] = true
+	if kind == "hill":
 		rec["closed"] = true
 	return rec
 
@@ -872,7 +1058,7 @@ func _draw_wall(g: Vector3) -> void:
 		else:
 			_draw_ink(BastideStroke.wall_path(control, false, 0.6), false)
 		return
-	if _draft_rec["kind"] == "forest":
+	if _draft_rec["kind"] in ["forest", "hill"]:
 		# Une forêt est toujours une zone : le contour se referme tout seul. Elle
 		# n'apparaît qu'au relâcher (des centaines d'arbres : pas de fantôme en direct).
 		_draft_rec["points"] = control
@@ -933,12 +1119,29 @@ func _draw_house(g: Vector3) -> void:
 		var hp: PackedVector3Array = house["points"]
 		var edge := hp[1] - hp[0]
 		rect = _clamp_rect(BastideStroke.rectangle(_press_ground, g, edge, house_snap, house_min_side))
-		var merged := BastideStroke.union(hp, rect)
-		if merged.size() >= 4:
-			pts = merged
-		else:
+		var annex := not Geometry2D.is_point_in_polygon(Vector2(_press_ground.x, _press_ground.z), BastideOrientationRules.flat(hp))
+		if annex:
+			# Tiré depuis l'extérieur : une annexe accolée (sa propre hauteur), pas
+			# un agrandissement. On la pousse hors de la maison, contre sa façade.
+			pts = _push_out(rect, hp, edge)
+			if _annex_of != target:
+				_annex_of = target
+				var big := site.node_of(target)
+				var f := int(big.last_anchors.get("floors", 2)) if big else 2
+				_draft_rec["floors"] = maxi(1, f - 1)
+				_emit_hint()
 			target = -1
-			pts = rect
+		else:
+			var merged := BastideStroke.union(hp, rect)
+			if merged.size() >= 4:
+				pts = merged
+			else:
+				target = -1
+				pts = rect
+	if target < 0 and _annex_of >= 0 and (_overlapping_house(rect) < 0 or _overlapping_house(rect) != _annex_of):
+		_annex_of = -1
+		_draft_rec["floors"] = 0
+		_emit_hint()
 	if target != _merge_id:
 		if _merge_id >= 0 and site.node_of(_merge_id):
 			site.node_of(_merge_id).visible = true
@@ -955,6 +1158,34 @@ func _draw_house(g: Vector3) -> void:
 	_draft_rec["points"] = pts
 	_draw_ink(pts, true)
 	_update_draft()
+
+
+## Pousse le rectangle `rect` hors du contour `house` (dans le repère de sa façade
+## `edge`), du plus court côté : l'annexe vient se coller contre la maison.
+func _push_out(rect: PackedVector3Array, house: PackedVector3Array, edge: Vector3) -> PackedVector3Array:
+	var u := Vector3(edge.x, 0.0, edge.z).normalized()
+	var v := Vector3(-u.z, 0.0, u.x)
+	var rmin := Vector2(INF, INF)
+	var rmax := -rmin
+	var hmin := Vector2(INF, INF)
+	var hmax := -hmin
+	for p in rect:
+		var q := Vector2(p.dot(u), p.dot(v))
+		rmin = rmin.min(q)
+		rmax = rmax.max(q)
+	for p in house:
+		var q := Vector2(p.dot(u), p.dot(v))
+		hmin = hmin.min(q)
+		hmax = hmax.max(q)
+	var moves: Array = [u * (hmax.x - rmin.x), -u * (rmax.x - hmin.x), v * (hmax.y - rmin.y), -v * (rmax.y - hmin.y)]
+	var best: Vector3 = moves[0]
+	for m: Vector3 in moves:
+		if m.length() < best.length():
+			best = m
+	var out := PackedVector3Array()
+	for p in rect:
+		out.append(p + best)
+	return out
 
 
 ## Terrasse : rectangle tiré à la souris, aligné sur la façade la plus proche ;
@@ -1042,8 +1273,8 @@ func _finish_draw() -> void:
 	_ink_mesh.clear_surfaces()
 	var rec := _draft_rec
 	var pts: PackedVector3Array = rec.get("points", PackedVector3Array())
-	if rec.get("kind") in ["forest", "pond", "farm"]:
-		var min_area: float = {"forest": forest_min_area, "pond": pond_min_area, "farm": farm_min_area}[rec.get("kind")]
+	if rec.get("kind") in ["forest", "pond", "farm", "hill"]:
+		var min_area: float = {"forest": forest_min_area, "pond": pond_min_area, "farm": farm_min_area, "hill": hill_min_area}[rec.get("kind")]
 		if pts.size() >= 3 and absf(BastideStroke.signed_area(pts)) >= min_area:
 			rec["points"] = BastideStroke.ensure_direct(pts)
 			_update_draft()
@@ -1139,6 +1370,10 @@ func _rebuild_handles() -> void:
 			for i in pts.size():
 				var mid := (pts[i] + pts[(i + 1) % pts.size()]) * 0.5
 				_handles.append({"pos": mid, "kind": "edge", "index": i})
+		if r["kind"] == "house":
+			var dp: Variant = _door_handle_pos(selected)
+			if dp != null:
+				_handles.append({"pos": dp, "kind": "door", "index": -1})
 	while _handle_nodes.size() < _handles.size():
 		var mi := MeshInstance3D.new()
 		var q := QuadMesh.new()
@@ -1159,10 +1394,14 @@ func _rebuild_handles() -> void:
 			mi.visible = true
 			mi.global_position = _lift(h["pos"]) + Vector3(0, 0.25, 0)
 			var mat := mi.material_override as ShaderMaterial
-			mat.set_shader_parameter("pixel_size", 16.0 if h["kind"] == "edge" else 26.0)
+			mat.set_shader_parameter("pixel_size", 16.0 if h["kind"] == "edge" else (30.0 if h["kind"] == "door" else 26.0))
 			mat.set_shader_parameter("hover", 1.0 if i == _hover_handle else 0.0)
 			if h["kind"] == "edge":
 				mat.set_shader_parameter("fill_color", Color(1, 0.98, 0.94, 0.15))
+			elif h["kind"] == "door":
+				mat.set_shader_parameter("fill_color", Color(0.95, 0.62, 0.3, 0.85))
+			else:
+				mat.set_shader_parameter("fill_color", Color(1, 0.98, 0.94, 0.35))
 		else:
 			mi.visible = false
 	if _hover_handle >= _handles.size():
@@ -1190,6 +1429,7 @@ func _start_handle_drag(screen: Vector2) -> void:
 	var g: Variant = _ground(screen)
 	if g == null:
 		return
+	_flush_rotation()
 	_state = _State.DRAGGING
 	_drag_handle = _handles[_hover_handle]
 	_drag_before = site.get_record(selected)
@@ -1202,6 +1442,9 @@ func _start_handle_drag(screen: Vector2) -> void:
 func _continue_handle_drag(g: Vector3) -> void:
 	if not site.has(selected):
 		return
+	if _drag_handle["kind"] == "door":
+		_drag_door(g)
+		return
 	var rec: Dictionary = site.get_record(selected)
 	var pts := _drag_start_points.duplicate()
 	var i: int = _drag_handle["index"]
@@ -1212,7 +1455,7 @@ func _continue_handle_drag(g: Vector3) -> void:
 		var r := BastideStroke.ensure_direct(BastideStroke.rectangle(opp, g, axis, 0.25, 1.2))
 		pts = BastideTerraceRules.fit_rect(BastideTerraceRules.snap_to_house(r, site.context())["points"])
 		rec["points"] = pts
-		site.apply_record(selected, rec, false)
+		site.reshape_live(selected, rec)
 		_rebuild_handles()
 		return
 	match _drag_handle["kind"]:
@@ -1231,8 +1474,82 @@ func _continue_handle_drag(g: Vector3) -> void:
 	if rec["kind"] == "torii" and pts.size() >= 2:
 		pts = BastideGardenRules.fit_torii(pts[0], pts[1])
 	rec["points"] = pts
-	site.apply_record(selected, rec, false)
+	if pts != (site.get_record(selected)["points"] as PackedVector3Array):
+		site.reshape_live(selected, rec)
 	_rebuild_handles()
+
+
+# --- Porte ------------------------------------------------------------------------
+# La poignée orange d'une maison sélectionnée est sa porte : on la fait glisser le
+# long des murs ; au relâchement, la porte est percée dans la travée la plus proche.
+
+var _door_choice := {}  # {side, at} pendant le glissé
+
+
+## Place (repère du chantier, à plat) de la porte principale de la maison `id`.
+func _door_handle_pos(id: int) -> Variant:
+	var node := site.node_of(id)
+	if node == null:
+		return null
+	var rec: Dictionary = site.get_record(id)
+	var pts: PackedVector3Array = rec["points"]
+	var side := int(rec.get("door", -1))
+	if side >= 0 and side < pts.size() and (node as BastideBuilding).door_aligned.x < 0.0:
+		var at := float(rec.get("door_at", -1.0))
+		return pts[side].lerp(pts[(side + 1) % pts.size()], at if at >= 0.0 else 0.5)
+	for d: Dictionary in node.last_anchors.get("doors", []):
+		if d.get("main", true):
+			var xf := Transform3D(node.transform.basis.orthonormalized(), node.position)
+			return _flat(xf * (d["pos"] as Vector3))
+	return null
+
+
+## Le côté du tracé le plus proche de `g`, et la place (0..1) le long de celui-ci.
+func _door_choice_at(pts: PackedVector3Array, g: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	var q := Vector2(g.x, g.z)
+	for i in pts.size():
+		var a := Vector2(pts[i].x, pts[i].z)
+		var b := Vector2(pts[(i + 1) % pts.size()].x, pts[(i + 1) % pts.size()].z)
+		var c := Geometry2D.get_closest_point_to_segment(q, a, b)
+		var d := q.distance_to(c)
+		if d < best_d and a.distance_to(b) > 1.2:
+			best_d = d
+			var at := clampf(a.distance_to(c) / a.distance_to(b), 0.15, 0.85)
+			best = {"side": i, "at": snappedf(at, 0.05)}
+	return best
+
+
+func _drag_door(g: Vector3) -> void:
+	var pts: PackedVector3Array = site.get_record(selected)["points"]
+	var ch := _door_choice_at(pts, g)
+	if ch.is_empty():
+		return
+	_door_choice = ch
+	var i: int = ch["side"]
+	var p := pts[i].lerp(pts[(i + 1) % pts.size()], float(ch["at"]))
+	# Seule la poignée bouge pendant le geste ; la maison se refait au relâchement.
+	for k in _handles.size():
+		if _handles[k]["kind"] == "door":
+			_handles[k]["pos"] = p
+			_handle_nodes[k].global_position = _lift(p) + Vector3(0, 0.25, 0)
+	_draw_ink(PackedVector3Array([pts[i], pts[(i + 1) % pts.size()]]), false)
+
+
+func _finish_door() -> void:
+	_ink_mesh.clear_surfaces()
+	var before: Dictionary = site.get_record(selected)
+	if not _door_choice.is_empty() and (int(before.get("door", -1)) != int(_door_choice["side"])
+			or not is_equal_approx(float(before.get("door_at", -1.0)), float(_door_choice["at"]))):
+		var after := before.duplicate(true)
+		after["door"] = int(_door_choice["side"])
+		after["door_at"] = float(_door_choice["at"])
+		_commit("Déplacer la porte", [[selected, before, after]], true)
+		edited.emit()
+	_door_choice = {}
+	_rebuild_handles()
+	_emit_hint()
 
 
 ## Un angle tiré reste d'équerre avec ses voisins quand on en est proche.
@@ -1263,18 +1580,22 @@ func _finish_handle_drag() -> void:
 	_state = _State.IDLE
 	if not site.has(selected):
 		return
+	if _drag_handle["kind"] == "door":
+		_finish_door()
+		return
 	var after: Dictionary = site.get_record(selected)
-	if after["points"] != _drag_before["points"]:
+	var changed: bool = after["points"] != _drag_before["points"]
+	# Fin du geste : la génération complète (collisions, voisins, habillage), avec
+	# un petit tassement.
+	site.end_live(changed)
+	if changed:
 		_commit("Retoucher", [[selected, _drag_before, after]], false)
-		var node := site.node_of(selected)
-		if node:
-			site.apply_record(selected, after, true)  # petit tassement
 		edited.emit()
 	_emit_hint()
 
 
 func _delete_handle_point(h: Dictionary) -> void:
-	if h["kind"] == "edge" or not site.has(selected):
+	if h["kind"] in ["edge", "door"] or not site.has(selected):
 		return
 	var before: Dictionary = site.get_record(selected)
 	var pts: PackedVector3Array = before["points"]
@@ -1465,17 +1786,31 @@ func current_hint() -> String:
 				return "Fais le tour de l'étang, relâche pour le creuser"
 			if mode == Mode.FARM:
 				return "Fais le tour du champ, relâche pour le cultiver"
+			if mode == Mode.HILL:
+				return "Fais le tour de la colline, relâche pour la faire monter"
 			if mode == Mode.TERRACE:
 				if _terrace_engawa:
 					return "Relâche : un engawa le long de la façade"
 				return "Tire la terrasse  ·  contre une maison, elle devient un engawa  ·  molette : tourner (%s)" % _steps_text(place_steps)
 			if _merge_id >= 0:
 				return "Relâche pour agrandir la maison"
+			if _annex_of >= 0:
+				return "Relâche : une annexe collée à la maison  ·  + / − ensuite pour ses étages"
 			return "Tire pour donner sa taille à la maison  ·  molette : tourner (%s)" % _steps_text(place_steps)
 		_State.DRAGGING:
+			if _drag_handle.get("kind", "") == "door":
+				return "Relâche pour percer la porte ici"
 			return "Glisse pour retoucher"
+		_State.MOVING:
+			if _move_blocked:
+				return "Elle toucherait une autre maison : on reste là"
+			if _move_snapped:
+				return "Alignée sur la façade voisine  ·  relâche pour la poser"
+			return "Glisse pour déplacer  ·  relâche pour la poser"
 	if _hover_handle >= 0:
 		var h: Dictionary = _handles[_hover_handle]
+		if h["kind"] == "door":
+			return "La porte : fais-la glisser le long des murs"
 		if h["kind"] == "edge":
 			return "Tire ce côté pour pousser le mur"
 		if h["kind"] == "point":
@@ -1490,13 +1825,15 @@ func current_hint() -> String:
 		if _rot_blocked:
 			return "Elle toucherait une autre maison : on reste là  ·  Maj + molette dans l'autre sens"
 		if kind == "house":
-			return "%s  ·  G : autre silhouette  ·  + / − : étages  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer" % selected_silhouette_name().capitalize()
-		return "Poignées : retoucher  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer"
+			return "%s  ·  glisser : déplacer  ·  Ctrl+C / V : copier  ·  G : autre silhouette  ·  + / − : étages  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer" % selected_silhouette_name().capitalize()
+		return "Glisser : déplacer  ·  Ctrl+C / Ctrl+V : copier  ·  poignées : retoucher  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer"
 	if _hover >= 0:
 		return "Clic : sélectionner"
 	match mode:
 		Mode.WALL:
-			var names := ["muret à petit toit", "muret de pierres sèches", "clôture de bambou"]
+			var names := ["muret à petit toit", "muret de pierres sèches", "clôture de bambou", "barrière de bois"]
+			if style and style.get_garden_style().soft_fence == BastideGardenStyle.FenceKind.HEDGE:
+				names[2] = "haie fleurie"
 			return "Maintiens le clic et dessine un %s  ·  V : changer" % names[int(wall_variant)]
 		Mode.PATH:
 			return "Maintiens le clic et dessine un chemin  ·  pars d'une porte ou d'un autre chemin"
@@ -1511,6 +1848,8 @@ func current_hint() -> String:
 			var fnames2 := ["potager", "rizière en terrasses", "champ de thé"]
 			return "Maintiens le clic et fais le tour d'un %s  ·  sur une pente : des terrasses  ·  V : changer" % fnames2[int(farm_kind)] \
 					if int(farm_kind) != 1 else "Maintiens le clic et fais le tour d'une rizière  ·  sur une pente : des terrasses  ·  V : changer"
+		Mode.HILL:
+			return "Maintiens le clic et fais le tour d'une colline  ·  un terrier posé contre elle s'y creuse"
 		Mode.POND:
 			var pnames := ["étang de jardin", "source chaude", "mare sauvage"]
 			return "Maintiens le clic et fais le tour d'un %s  ·  un chemin qui le traverse aura son pont  ·  V : changer" % pnames[int(pond_kind)] \

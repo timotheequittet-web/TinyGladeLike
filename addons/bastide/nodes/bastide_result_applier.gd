@@ -14,15 +14,21 @@ const MULTI_PREFIX := "_BastideMulti"
 const TREES_NAME := &"_BastideTrees"
 
 
-static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool, collision_layer := 1) -> void:
+## keep_collision : laisse les collisions telles quelles (aperçu pendant un geste).
+static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool, collision_layer := 1,
+		keep_collision := false) -> void:
 	var mi := host.get_node_or_null(NodePath(MESH_NAME)) as MeshInstance3D
 	if mi == null:
 		mi = MeshInstance3D.new()
 		mi.name = MESH_NAME
 		host.add_child(mi, false, Node.INTERNAL_MODE_BACK)
 	mi.mesh = result.mesh
+	if result.mesh and result.mesh.has_meta(BastideDrape.CPU_ARRAYS):
+		result.mesh.remove_meta(BastideDrape.CPU_ARRAYS)  # plus utile : libère la copie
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_apply_instances(host, result.instances)
+	if keep_collision:
+		return
 	_apply_trunks(host, result.trunks if with_collision else [], collision_layer)
 
 	var body := host.get_node_or_null(NodePath(BODY_NAME)) as StaticBody3D

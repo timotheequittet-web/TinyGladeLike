@@ -328,6 +328,12 @@ static func _pier(b: _Ctx) -> void:
 		var fp: PackedVector2Array = t["footprint"]
 		if not (t["rect"] as Rect2).grow(3.0).intersects(BastidePondShape.rect_of(b.poly)):
 			continue
+		# Une terrasse qui avance déjà sur l'eau est elle-même le quai.
+		var wet := 0.0
+		for piece: PackedVector2Array in Geometry2D.intersect_polygons(fp, b.poly):
+			wet += absf(BastideTerraceMesher._area2(piece))
+		if wet > absf(BastideTerraceMesher._area2(fp)) * 0.25:
+			continue
 		for q in shore:
 			if Geometry2D.is_point_in_polygon(q, fp):
 				continue

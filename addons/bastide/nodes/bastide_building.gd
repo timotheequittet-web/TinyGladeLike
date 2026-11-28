@@ -41,6 +41,32 @@ enum RoofChoice { STYLE, HIP, GABLE, IRIMOYA }
 		door_facade = value
 		queue_rebuild()
 
+## Place de la porte le long de son côté (0 = premier point, 1 = second) ; -1 = au milieu.
+@export_range(-1.0, 1.0, 0.01) var door_at := -1.0:
+	set(value):
+		door_at = value
+		queue_rebuild()
+
+## Porte principale recentrée sur la terrasse qui est devant : Vector2(côté, place) ;
+## (-1, -1) : aucune.
+var door_aligned := Vector2(-1, -1):
+	set(value):
+		door_aligned = value
+		queue_rebuild()
+
+## Terrasses collées contre la maison (contours, repère du parent) : pas de marches
+## de pierre devant une porte qui donne sur l'une d'elles.
+var covered_by: Array = []:
+	set(value):
+		covered_by = value
+		queue_rebuild()
+
+## Portes en plus : Vector2(côté du tracé, place 0..1), par ex. vers un engawa.
+var extra_doors: Array = []:
+	set(value):
+		extra_doors = value
+		queue_rebuild()
+
 ## Aperçu de l'intérieur dans l'éditeur (parquet, escaliers), portes ouvertes. En jeu,
 ## l'intérieur apparaît tout seul quand on s'approche en promenade (BastideInteriors).
 @export var preview_interior := false:
@@ -60,7 +86,8 @@ signal interior_ready
 var _points_override := PackedVector3Array()
 var _use_override := false
 var _interior: BastideInteriorHost
-var _bounds := Vector3.ZERO  # centre (x, z) et rayon du contour, espace local
+var _bounds := Vector3.ZERO
+var _mound_key := 0  # centre (x, z) et rayon du contour, espace local
 
 
 func _default_curve() -> Curve3D:
@@ -106,6 +133,8 @@ func resolved_silhouette() -> int:
 
 ## Calcul pur (aucun accès à l'arbre de scène) : peut tourner sur n'importe quel thread.
 static func compute(spec: BastideBuildingSpec, st: BastideStyle, with_collision: bool) -> BastideBuildResult:
+	if st.get_building_style().form == BastideBuildingStyle.Form.BURROW:
+		return BastideBurrowBuilder.build(spec, st, with_collision)
 	var layout := BastideBuildingGenerator.generate(spec, st)
 	if layout.is_empty():
 		return BastideBuildResult.new()
@@ -144,7 +173,60 @@ func build_spec() -> BastideBuildingSpec:
 			roof_type = BastideRoofStyle.RoofType.GABLE
 		RoofChoice.IRIMOYA:
 			roof_type = BastideRoofStyle.RoofType.IRIMOYA
-	return BastideBuildingSpec.from_points(pts, seed, floors, roof_type, door_facade)
+	var spec := BastideBuildingSpec.from_points(pts, seed, floors, roof_type, door_facade)
+	spec.door_at = door_at
+	if door_aligned.x >= 0.0:
+		spec.door_facade = int(door_aligned.x)
+		spec.door_at = door_aligned.y
+	spec.extra_doors = extra_doors.duplicate()
+	if is_burrow():
+		spec.ground = _burrow_ground(spec.footprint)
+	return spec
+
+
+## Terrier : hauteur de pose (le plus haut point du sol d'origine sous et autour du
+## tracé) et relief des collines autour, en repère local au-dessus de cette pose.
+## La butte s'y creuse : la colline passe par-dessus la pièce.
+var _burrow_lift := -INF
+
+
+func _burrow_ground(fp: PackedVector2Array) -> Dictionary:
+	var terrain := BastideTerrain.find(self)
+	if terrain == null or terrain.hills_field == null or fp.size() < 3 or not is_inside_tree():
+		return {}
+	var box := Rect2(fp[0], Vector2.ZERO)
+	for q in fp:
+		box = box.expand(q)
+	var xf := Transform3D(global_transform.basis.orthonormalized(), global_transform.origin)
+	var lift := -INF
+	var near := box.grow(2.5)
+	var step := 0.5
+	var y := near.position.y
+	while y <= near.end.y:
+		var x := near.position.x
+		while x <= near.end.x:
+			var w := xf * Vector3(x, 0.0, y)
+			lift = maxf(lift, terrain.base_field.height(w.x, w.z))
+			x += step
+		y += step
+	var area := box.grow(9.0)
+	var cell := 0.5
+	var gw := int(ceil(area.size.x / cell)) + 1
+	var gd := int(ceil(area.size.y / cell)) + 1
+	var hs := PackedFloat32Array()
+	hs.resize(gw * gd)
+	for j in gd:
+		for i in gw:
+			var w := xf * Vector3(area.position.x + i * cell, 0.0, area.position.y + j * cell)
+			hs[j * gw + i] = terrain.hills_field.height(w.x, w.z) - lift - xf.origin.y
+	_burrow_lift = lift
+	return {"o": area.position, "cell": cell, "w": gw, "d": gd, "heights": hs, "lift": lift}
+
+
+func _terrain_min_lift() -> float:
+	if is_burrow():
+		return _burrow_lift
+	return super._terrain_min_lift()
 
 
 # --- Intérieur ---------------------------------------------------------------------
@@ -158,6 +240,37 @@ func set_interior_active(on: bool) -> void:
 		_interior.activate()
 	elif _interior:
 		_interior.deactivate()
+
+
+## Un terrier se pose sur le relief d'origine : sa butte, qu'il fait lui-même monter
+## dans le relief, ne doit pas le soulever.
+func _drape_field() -> BastideHeightField:
+	if is_burrow():
+		var t := BastideTerrain.find(self)
+		return t.base_field if t else null
+	return super._drape_field()
+
+
+## Fait monter le relief sous la butte d'un terrier (et autour), ou le rend.
+func _update_mound(result: BastideBuildResult) -> void:
+	var terrain := BastideTerrain.find(self)
+	if terrain == null or terrain.base_field == null:
+		return
+	if _mound_key == 0:
+		_mound_key = get_instance_id()
+	var data: Variant = result.anchors.get("mound_data") if result else null
+	# Fantômes et aperçus transparents : le sol ne bouge pas.
+	if data == null or not context_enabled and mesh_transparency > 0.0:
+		terrain.clear_carve(_mound_key)
+		return
+	var lift := float(result.stats.get("terrain_lift", 0.0))
+	var xf := Transform3D(global_transform.basis.orthonormalized(), global_transform.origin + Vector3(0, lift, 0))
+	terrain.set_carve(_mound_key, BastideBurrowBuilder.carve(data, xf, terrain.base_field))
+
+
+## Maison-terrier (style à buttes herbeuses) plutôt que maison à murs et toit.
+func is_burrow() -> bool:
+	return get_effective_style().get_building_style().form == BastideBuildingStyle.Form.BURROW
 
 
 func is_interior_active() -> bool:
@@ -193,6 +306,7 @@ func walker_distance(walker: Vector3) -> float:
 
 func _apply(result: BastideBuildResult) -> void:
 	super._apply(result)
+	_update_mound(result)
 	var fp: PackedVector2Array = last_anchors.get("footprint", PackedVector2Array())
 	if fp.size() >= 3:
 		var c := BastidePolygon.centroid(fp)
@@ -210,6 +324,9 @@ func _apply(result: BastideBuildResult) -> void:
 func _exit_tree() -> void:
 	if _interior:
 		_interior.wait()
+	var terrain := BastideTerrain.find(self)
+	if terrain and _mound_key != 0:
+		terrain.clear_carve(_mound_key)
 	super._exit_tree()
 
 
@@ -218,16 +335,32 @@ func _exit_tree() -> void:
 func _drape_result(result: BastideBuildResult, drape: Dictionary) -> void:
 	super._drape_result(result, drape)
 	if result != null and not drape.is_empty():
-		add_door_steps(result, drape["field"], drape["xf"], get_effective_style())
+		add_door_steps(result, drape["field"], drape["xf"], get_effective_style(), terrace_covers())
 
 
-static func add_door_steps(result: BastideBuildResult, field: BastideHeightField, xf: Transform3D, st: BastideStyle) -> void:
+## Les terrasses collées contre la maison, dans son repère local (sans échelle).
+func terrace_covers() -> Array:
+	var to_local := Transform3D(transform.basis.orthonormalized(), position).affine_inverse()
+	var covers: Array = []
+	for poly: PackedVector3Array in covered_by:
+		var lp := PackedVector2Array()
+		for p in poly:
+			var l := to_local * p
+			lp.append(Vector2(l.x, l.z))
+		covers.append(lp)
+	return covers
+
+
+static func add_door_steps(result: BastideBuildResult, field: BastideHeightField, xf: Transform3D, st: BastideStyle,
+		covers: Array = []) -> void:
 	if result == null or result.mesh == null or field == null:
 		return
 	var lift := float(result.stats.get("terrain_lift", 0.0))
 	var base_y := float(result.anchors.get("base_y", 0.0))
 	var inv := xf.affine_inverse()
 	var ws := st.get_wall_style()
+	if result.anchors.get("burrow", false):
+		return
 	var sliding := st.get_building_style().door_kind == BastideBuildingStyle.DoorKind.SLIDING
 	var start := 0.58 if sliding else 0.4
 	var top := base_y + lift + (0.12 if sliding else 0.13)
@@ -235,6 +368,23 @@ static func add_door_steps(result: BastideBuildResult, field: BastideHeightField
 	for d: Dictionary in result.anchors.get("doors", []):
 		var pos: Vector3 = d["pos"]
 		var out: Vector3 = (d["out"] as Vector3).normalized()
+		# Porte qui donne sur une terrasse : la terrasse sert de marche.
+		var front := pos + out * 0.9
+		var on_terrace := false
+		for poly: PackedVector2Array in covers:
+			on_terrace = on_terrace or Geometry2D.is_point_in_polygon(Vector2(front.x, front.z), poly)
+		if on_terrace:
+			# Pas de marches, mais un seuil invisible jusqu'aux planches : on ne tombe
+			# pas entre la porte et la terrasse en promenade.
+			var bside := out.cross(Vector3.UP).normalized()
+			var bhalf := float(d["width"]) * 0.5 + 0.2
+			var bridge: Array = []
+			for y in [top - 0.35, top]:
+				for p: Vector3 in [pos - bside * bhalf + out * -0.3, pos + bside * bhalf + out * -0.3,
+						pos + bside * bhalf + out * 1.0, pos - bside * bhalf + out * 1.0]:
+					bridge.append(Vector3(p.x, y, p.z))
+			result.add_box(bridge)
+			continue
 		var side := out.cross(Vector3.UP).normalized()
 		var half := float(d["width"]) * 0.5 + 0.2
 		var ground := func(depth: float) -> float:

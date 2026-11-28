@@ -1200,7 +1200,11 @@ func _test_forest() -> void:
 				"forêt %s : %d arbres dans la zone, hors maison et chemin, troncs à ≥ %.1f m" % [BastideForestBuilder.Kind.keys()[kind], trees.size(), min_gap])
 	var r := BastideForestBuilder.build(zone, 5, BastideForestBuilder.Kind.MIXED, 1.0, 1.0, 1.0, ctx, true)
 	check(r.stats["plants"] > 50 and not r.instances.is_empty(), "sous-bois et instances (%d plantes, %d groupes)" % [r.stats["plants"], r.instances.size()])
-	check(r.collision_faces.size() == r.stats["trees"] * 8 * 6, "chaque tronc a sa collision")
+	# Chaque tronc a son cylindre de collision (BastideTreeBody), plus de prisme dans collision_faces.
+	var trunks_ok: bool = r.trunks.size() == r.stats["trees"] and r.stats["trees"] > 0
+	for tr: Dictionary in r.trunks:
+		trunks_ok = trunks_ok and float(tr["r"]) > 0.0 and float(tr["h"]) > 0.0 and not (tr["parts"] as Array).is_empty()
+	check(trunks_ok, "chaque tronc a sa collision (%d cylindres pour %d arbres)" % [r.trunks.size(), r.stats["trees"]])
 	var heights := []
 	for t: Dictionary in BastideForestBuilder.plan(zone, 5, BastideForestBuilder.Kind.OAKS, 1.0, 1.0, 0.0, ctx)["trees"]:
 		heights.append(float(BastideKitNature.SPECIES[t["species"]]["height"]) * float(t["size"]))

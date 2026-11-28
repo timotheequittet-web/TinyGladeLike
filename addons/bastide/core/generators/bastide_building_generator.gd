@@ -72,19 +72,42 @@ static func generate(spec: BastideBuildingSpec, style: BastideStyle) -> BastideB
 		f.plaster = plaster.lightened(shade) if shade > 0.0 else plaster.darkened(-shade)
 		layout.facades.append(f)
 
-	# --- Porte -----------------------------------------------------------------------
+	# --- Portes -----------------------------------------------------------------------
+	# La porte principale, puis les portes en plus (engawa). Chaque demande vise un
+	# point du tracé d'origine : on retrouve la façade la plus proche (le contour a pu
+	# être redressé, simplifié ou retourné) et la place le long de celle-ci.
 	var door_facade := -1
+	var wanted := {}  # indice de façade -> PackedFloat32Array de places (u ; < 0 : milieu)
 	var src := spec.footprint
+	var requests: Array = []
 	if spec.door_facade >= 0 and spec.door_facade < src.size():
-		# Le côté choisi sur le tracé d'origine : on retrouve la façade la plus proche
-		# (le contour a pu être redressé, simplifié ou retourné).
-		var mid := (src[spec.door_facade] + src[(spec.door_facade + 1) % src.size()]) * 0.5
+		requests.append(Vector2(spec.door_facade, spec.door_at))
+	for e: Vector2 in spec.extra_doors:
+		if int(e.x) >= 0 and int(e.x) < src.size():
+			requests.append(e)
+	for ri in requests.size():
+		var rq: Vector2 = requests[ri]
+		var a := src[int(rq.x)]
+		var b := src[(int(rq.x) + 1) % src.size()]
+		var at := rq.y if rq.y >= 0.0 else 0.5
+		var pt := a.lerp(b, clampf(at, 0.0, 1.0))
 		var best_d := INF
+		var best_f: BastideBuildingLayout.Facade = null
 		for f: BastideBuildingLayout.Facade in layout.facades:
-			var d := mid.distance_to(Geometry2D.get_closest_point_to_segment(mid, f.a, f.b))
+			var d := pt.distance_to(Geometry2D.get_closest_point_to_segment(pt, f.a, f.b))
 			if d < best_d:
 				best_d = d
-				door_facade = f.index
+				best_f = f
+		if best_f == null:
+			continue
+		if ri == 0 and spec.door_facade >= 0:
+			door_facade = best_f.index
+		var u := -1.0
+		if rq.y >= 0.0:
+			u = (pt - best_f.a).dot((best_f.b - best_f.a).normalized())
+		var list: PackedFloat32Array = wanted.get(best_f.index, PackedFloat32Array())
+		list.append(u)
+		wanted[best_f.index] = list
 	if door_facade < 0:
 		var best := -1.0
 		for f: BastideBuildingLayout.Facade in layout.facades:
@@ -95,10 +118,15 @@ static func generate(spec: BastideBuildingSpec, style: BastideStyle) -> BastideB
 			if score > best + 1e-3:
 				best = score
 				door_facade = f.index
+		if door_facade >= 0:
+			var list: PackedFloat32Array = wanted.get(door_facade, PackedFloat32Array())
+			list.insert(0, -1.0)
+			wanted[door_facade] = list
 
 	# --- Ouvertures ----------------------------------------------------------------
 	for f: BastideBuildingLayout.Facade in layout.facades:
-		_place_openings(f, layout, bs, f.index == door_facade, has_shutters, spec.seed)
+		_place_openings(f, layout, bs, wanted.get(f.index, PackedFloat32Array()), has_shutters, spec.seed,
+				f.index == door_facade)
 		if layout.timber:
 			_place_posts(f, bs)
 	return layout
@@ -175,7 +203,13 @@ static func profile_at(f: BastideBuildingLayout.Facade, u: float) -> float:
 
 
 static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuildingLayout,
-		bs: BastideBuildingStyle, has_door: bool, has_shutters: bool, seed: int) -> void:
+		bs: BastideBuildingStyle, doors: PackedFloat32Array, has_shutters: bool, seed: int,
+		main := false) -> void:
+	# `doors` : places voulues des portes sur cette façade (u en m ; < 0 : au milieu).
+	var has_door := not doors.is_empty()
+	var free_place := false
+	for u in doors:
+		free_place = free_place or u >= 0.0
 	var margin := bs.corner_margin
 	var usable := f.length - 2.0 * margin
 	var ww := bs.window_width
@@ -188,7 +222,7 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 		if count == 0 and f.length >= bs.door_width + 1.0:
 			count = 1
 			usable = 0.0
-		elif count % 2 == 0:
+		elif count % 2 == 0 and not free_place:
 			count = count + 1 if (count + 1) * ww + count * MIN_PIER <= usable else count - 1
 	if count == 0:
 		_place_attic(f, layout, bs)
@@ -196,7 +230,21 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 	var centers := PackedFloat32Array()
 	for k in count:
 		centers.append(margin + usable * (k + 0.5) / count if usable > 0.0 else f.length * 0.5)
-	var door_k := count / 2 if has_door else -1
+	# Chaque porte prend la travée la plus proche de sa place (le milieu par défaut).
+	var door_ks := {}  # k -> true si c'est la porte principale
+	for di in doors.size():
+		var want: float = doors[di] if doors[di] >= 0.0 else f.length * 0.5
+		var bk := -1
+		var bd := INF
+		for k in count:
+			if door_ks.has(k):
+				continue
+			var d := absf(centers[k] - want)
+			if d < bd:
+				bd = d
+				bk = k
+		if bk >= 0:
+			door_ks[bk] = main and di == 0
 
 	# Volets : il faut la place de les ouvrir des deux côtés.
 	var spacing := usable / count if count > 0 else 0.0
@@ -206,7 +254,7 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 		var y_floor := layout.base_y + fl * layout.floor_height
 		for k in count:
 			var c := centers[k]
-			if fl == 0 and k == door_k:
+			if fl == 0 and door_ks.has(k):
 				var dw := bs.door_width
 				var r := dw * 0.5 if bs.arched_door else 0.0
 				# La porte et son arc restent sous le bandeau de l'étage.
@@ -214,7 +262,7 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 				var dh := minf(bs.door_height, limit - r - 0.2)
 				f.openings.append({"kind": Kind.DOOR, "u0": c - dw * 0.5, "u1": c + dw * 0.5,
 					"y0": layout.base_y, "y1": layout.base_y + dh, "arch": r, "floor": 0,
-					"shutters": false, "flowers": false})
+					"shutters": false, "flowers": false, "main": door_ks[k]})
 				continue
 			var y0 := y_floor + bs.sill_height
 			var y1 := y0 + bs.window_height

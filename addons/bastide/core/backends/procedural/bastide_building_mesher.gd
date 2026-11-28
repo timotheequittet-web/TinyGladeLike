@@ -118,7 +118,8 @@ static func anchors(layout: BastideBuildingLayout) -> Dictionary:
 			"gable": f.gable, "posts": f.posts})
 		for o in f.openings:
 			if o.kind == Kind.DOOR and o.floor == 0:
-				doors.append({"pos": f.point((o.u0 + o.u1) * 0.5, layout.base_y), "out": f.out3(), "width": o.u1 - o.u0})
+				doors.append({"pos": f.point((o.u0 + o.u1) * 0.5, layout.base_y), "out": f.out3(), "width": o.u1 - o.u0,
+						"main": o.get("main", true)})
 			elif o.kind == Kind.WINDOW:
 				# Fenêtres, pour l'habillage (jardinières, lierre qui les contourne).
 				windows.append({"pos": f.point((o.u0 + o.u1) * 0.5, (float(o.y0) + float(o.y1)) * 0.5), "out": f.out3(),

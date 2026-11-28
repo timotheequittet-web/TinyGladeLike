@@ -148,6 +148,8 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 		node.collision_layer = structure_layer
 		if animate:
 			_rise(node)
+		if r.get("kind", "") == "terrace":
+			_sync_engawa_doors()
 		structure_added.emit(id)
 		return
 	if node.is_queued_for_deletion():
@@ -158,6 +160,8 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 	configure(node, r)
 	if animate:
 		_settle(node)
+	if r.get("kind", "") == "terrace":
+		_sync_engawa_doors()
 	structure_changed.emit(id)
 
 
@@ -202,6 +206,7 @@ func end_live(settle := true) -> void:
 		return
 	var ids := _live.keys()
 	_live = {}
+	_sync_engawa_doors()
 	for id: int in ids:
 		var node := node_of(id)
 		if node == null or node.is_queued_for_deletion():
@@ -233,6 +238,8 @@ func adopt(id: int, node: BastideStructure, rec: Dictionary) -> void:
 	tw.tween_callback(func() -> void: node.mesh_casts_shadow = true).set_delay(0.12)
 	_settle(node)
 	_puff(r)
+	if r.get("kind", "") == "terrace":
+		_sync_engawa_doors()
 	structure_added.emit(id)
 
 
@@ -310,6 +317,12 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var door := int(rec.get("door", -1))
 		if b.door_facade != door:
 			b.door_facade = door
+		var at := float(rec.get("door_at", -1.0))
+		if not is_equal_approx(b.door_at, at):
+			b.door_at = at
+		var extra := engawa_doors(rec)
+		if extra != b.extra_doors:
+			b.extra_doors = extra
 		b.set_footprint(local)
 	elif node is BastideWall:
 		var w := node as BastideWall
@@ -358,6 +371,52 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		fa.set_footprint(local)
 	elif node is BastidePlanting:
 		(node as BastidePlanting).set_points(local if local.size() < 2 else BastideStroke.wall_path(local, false, 0.5))
+
+
+## Portes qu'ouvrent les engawa collés contre cette maison : Vector2(côté, place 0..1).
+func engawa_doors(house: Dictionary) -> Array:
+	var out: Array = []
+	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
+	if hp.size() < 3:
+		return out
+	for id in _records:
+		var t: Dictionary = _records[id]
+		if t.get("kind", "") != "terrace":
+			continue
+		var tp: PackedVector3Array = t["points"]
+		var counts := {}
+		for q in tp:
+			for i in hp.size():
+				var a := Vector2(hp[i].x, hp[i].z)
+				var b := Vector2(hp[(i + 1) % hp.size()].x, hp[(i + 1) % hp.size()].z)
+				var qq := Vector2(q.x, q.z)
+				if qq.distance_to(Geometry2D.get_closest_point_to_segment(qq, a, b)) < BastideTerraceRules.HOUSE_GAP + 0.35:
+					counts[i] = int(counts.get(i, 0)) + 1
+		for i: int in counts:
+			if counts[i] < 2:
+				continue
+			var a := Vector2(hp[i].x, hp[i].z)
+			var b := Vector2(hp[(i + 1) % hp.size()].x, hp[(i + 1) % hp.size()].z)
+			var c := BastideStroke.centroid(tp)
+			var len2 := (b - a).length_squared()
+			if len2 < 1e-4:
+				continue
+			out.append(Vector2(i, snappedf(clampf((Vector2(c.x, c.z) - a).dot(b - a) / len2, 0.0, 1.0), 0.01)))
+			break
+	out.sort()
+	return out
+
+
+## Un engawa posé, bougé ou retiré : les maisons voisines ouvrent (ou referment) une porte.
+func _sync_engawa_doors() -> void:
+	for id in _records:
+		var r: Dictionary = _records[id]
+		var node := node_of(id)
+		if r.get("kind", "") != "house" or not node is BastideBuilding or node.is_queued_for_deletion():
+			continue
+		var extra := engawa_doors(r)
+		if extra != (node as BastideBuilding).extra_doors:
+			(node as BastideBuilding).extra_doors = extra
 
 
 func style_of(rec: Dictionary) -> BastideStyle:
@@ -421,6 +480,8 @@ func _remove(id: int, animate: bool) -> void:
 	_live.erase(id)
 	_nodes.erase(id)
 	_records.erase(id)
+	if rec != null and (rec as Dictionary).get("kind", "") == "terrace":
+		_sync_engawa_doors()
 	if node == null:
 		return
 	structure_removed.emit(id)

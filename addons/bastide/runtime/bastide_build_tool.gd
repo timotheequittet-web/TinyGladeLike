@@ -1281,6 +1281,10 @@ func _rebuild_handles() -> void:
 			for i in pts.size():
 				var mid := (pts[i] + pts[(i + 1) % pts.size()]) * 0.5
 				_handles.append({"pos": mid, "kind": "edge", "index": i})
+		if r["kind"] == "house":
+			var dp: Variant = _door_handle_pos(selected)
+			if dp != null:
+				_handles.append({"pos": dp, "kind": "door", "index": -1})
 	while _handle_nodes.size() < _handles.size():
 		var mi := MeshInstance3D.new()
 		var q := QuadMesh.new()
@@ -1301,10 +1305,14 @@ func _rebuild_handles() -> void:
 			mi.visible = true
 			mi.global_position = _lift(h["pos"]) + Vector3(0, 0.25, 0)
 			var mat := mi.material_override as ShaderMaterial
-			mat.set_shader_parameter("pixel_size", 16.0 if h["kind"] == "edge" else 26.0)
+			mat.set_shader_parameter("pixel_size", 16.0 if h["kind"] == "edge" else (30.0 if h["kind"] == "door" else 26.0))
 			mat.set_shader_parameter("hover", 1.0 if i == _hover_handle else 0.0)
 			if h["kind"] == "edge":
 				mat.set_shader_parameter("fill_color", Color(1, 0.98, 0.94, 0.15))
+			elif h["kind"] == "door":
+				mat.set_shader_parameter("fill_color", Color(0.95, 0.62, 0.3, 0.85))
+			else:
+				mat.set_shader_parameter("fill_color", Color(1, 0.98, 0.94, 0.35))
 		else:
 			mi.visible = false
 	if _hover_handle >= _handles.size():
@@ -1345,6 +1353,9 @@ func _start_handle_drag(screen: Vector2) -> void:
 func _continue_handle_drag(g: Vector3) -> void:
 	if not site.has(selected):
 		return
+	if _drag_handle["kind"] == "door":
+		_drag_door(g)
+		return
 	var rec: Dictionary = site.get_record(selected)
 	var pts := _drag_start_points.duplicate()
 	var i: int = _drag_handle["index"]
@@ -1379,6 +1390,79 @@ func _continue_handle_drag(g: Vector3) -> void:
 	_rebuild_handles()
 
 
+# --- Porte ------------------------------------------------------------------------
+# La poignée orange d'une maison sélectionnée est sa porte : on la fait glisser le
+# long des murs ; au relâchement, la porte est percée dans la travée la plus proche.
+
+var _door_choice := {}  # {side, at} pendant le glissé
+
+
+## Place (repère du chantier, à plat) de la porte principale de la maison `id`.
+func _door_handle_pos(id: int) -> Variant:
+	var node := site.node_of(id)
+	if node == null:
+		return null
+	var rec: Dictionary = site.get_record(id)
+	var pts: PackedVector3Array = rec["points"]
+	var side := int(rec.get("door", -1))
+	if side >= 0 and side < pts.size():
+		var at := float(rec.get("door_at", -1.0))
+		return pts[side].lerp(pts[(side + 1) % pts.size()], at if at >= 0.0 else 0.5)
+	for d: Dictionary in node.last_anchors.get("doors", []):
+		if d.get("main", true):
+			var xf := Transform3D(node.transform.basis.orthonormalized(), node.position)
+			return _flat(xf * (d["pos"] as Vector3))
+	return null
+
+
+## Le côté du tracé le plus proche de `g`, et la place (0..1) le long de celui-ci.
+func _door_choice_at(pts: PackedVector3Array, g: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	var q := Vector2(g.x, g.z)
+	for i in pts.size():
+		var a := Vector2(pts[i].x, pts[i].z)
+		var b := Vector2(pts[(i + 1) % pts.size()].x, pts[(i + 1) % pts.size()].z)
+		var c := Geometry2D.get_closest_point_to_segment(q, a, b)
+		var d := q.distance_to(c)
+		if d < best_d and a.distance_to(b) > 1.2:
+			best_d = d
+			var at := clampf(a.distance_to(c) / a.distance_to(b), 0.15, 0.85)
+			best = {"side": i, "at": snappedf(at, 0.05)}
+	return best
+
+
+func _drag_door(g: Vector3) -> void:
+	var pts: PackedVector3Array = site.get_record(selected)["points"]
+	var ch := _door_choice_at(pts, g)
+	if ch.is_empty():
+		return
+	_door_choice = ch
+	var i: int = ch["side"]
+	var p := pts[i].lerp(pts[(i + 1) % pts.size()], float(ch["at"]))
+	# Seule la poignée bouge pendant le geste ; la maison se refait au relâchement.
+	for k in _handles.size():
+		if _handles[k]["kind"] == "door":
+			_handles[k]["pos"] = p
+			_handle_nodes[k].global_position = _lift(p) + Vector3(0, 0.25, 0)
+	_draw_ink(PackedVector3Array([pts[i], pts[(i + 1) % pts.size()]]), false)
+
+
+func _finish_door() -> void:
+	_ink_mesh.clear_surfaces()
+	var before: Dictionary = site.get_record(selected)
+	if not _door_choice.is_empty() and (int(before.get("door", -1)) != int(_door_choice["side"])
+			or not is_equal_approx(float(before.get("door_at", -1.0)), float(_door_choice["at"]))):
+		var after := before.duplicate(true)
+		after["door"] = int(_door_choice["side"])
+		after["door_at"] = float(_door_choice["at"])
+		_commit("Déplacer la porte", [[selected, before, after]], true)
+		edited.emit()
+	_door_choice = {}
+	_rebuild_handles()
+	_emit_hint()
+
+
 ## Un angle tiré reste d'équerre avec ses voisins quand on en est proche.
 func _snap_corner(pts: PackedVector3Array, i: int, g: Vector3) -> Vector3:
 	var n := pts.size()
@@ -1407,6 +1491,9 @@ func _finish_handle_drag() -> void:
 	_state = _State.IDLE
 	if not site.has(selected):
 		return
+	if _drag_handle["kind"] == "door":
+		_finish_door()
+		return
 	var after: Dictionary = site.get_record(selected)
 	var changed: bool = after["points"] != _drag_before["points"]
 	# Fin du geste : la génération complète (collisions, voisins, habillage), avec
@@ -1419,7 +1506,7 @@ func _finish_handle_drag() -> void:
 
 
 func _delete_handle_point(h: Dictionary) -> void:
-	if h["kind"] == "edge" or not site.has(selected):
+	if h["kind"] in ["edge", "door"] or not site.has(selected):
 		return
 	var before: Dictionary = site.get_record(selected)
 	var pts: PackedVector3Array = before["points"]
@@ -1620,6 +1707,8 @@ func current_hint() -> String:
 				return "Relâche pour agrandir la maison"
 			return "Tire pour donner sa taille à la maison  ·  molette : tourner (%s)" % _steps_text(place_steps)
 		_State.DRAGGING:
+			if _drag_handle.get("kind", "") == "door":
+				return "Relâche pour percer la porte ici"
 			return "Glisse pour retoucher"
 		_State.MOVING:
 			if _move_blocked:
@@ -1629,6 +1718,8 @@ func current_hint() -> String:
 			return "Glisse pour déplacer  ·  relâche pour la poser"
 	if _hover_handle >= 0:
 		var h: Dictionary = _handles[_hover_handle]
+		if h["kind"] == "door":
+			return "La porte : fais-la glisser le long des murs"
 		if h["kind"] == "edge":
 			return "Tire ce côté pour pousser le mur"
 		if h["kind"] == "point":

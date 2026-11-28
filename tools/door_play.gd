@@ -1,0 +1,211 @@
+extends SceneTree
+## Partie scriptée des portes : un engawa ouvre une porte dans la maison ; la porte
+## se déplace en glissant sa poignée orange ; Ctrl+Z ; retirer l'engawa la referme.
+##   godot --headless --path . -s tools/door_play.gd -- [dossier_captures]
+
+var out_dir := "/tmp/shots"
+var scene: Node
+var cam: Camera3D
+var site: BastideBuildSite
+var tool: BastideBuildTool
+var _fail := 0
+var _held := false
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out_dir = args[0]
+	_run.call_deferred()
+
+
+func _doors(node: BastideStructure) -> Array:
+	return node.last_anchors.get("doors", [])
+
+
+func _settle_all() -> void:
+	await _wait(0.5)
+	var t := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t < 20000:
+		var busy := false
+		for id in site.ids():
+			busy = busy or site.node_of(id).is_building()
+		if not busy:
+			break
+		await process_frame
+	await _wait(0.5)
+
+
+func _run() -> void:
+	scene = (load("res://demos/04_runtime/runtime_demo.tscn") as PackedScene).instantiate()
+	root.add_child(scene)
+	current_scene = scene
+	cam = scene.get_node("Camera")
+	site = scene.get_node("Chantier")
+	tool = scene.get_node("Outil")
+	preload("res://tools/play_light.gd").apply(scene)
+	var n0: int = scene.call("_starting_village").size()
+	var t0 := Time.get_ticks_msec()
+	while not _all_built(n0) and Time.get_ticks_msec() - t0 < 180000:
+		await process_frame
+	await _wait(2.0)
+	var ids := site.ids()
+	ids.sort()
+	var big: int = ids[0]
+	var engawa: int = ids[3]
+	var house := site.node_of(big) as BastideBuilding
+
+	print("L'engawa ouvre une porte dans la maison")
+	check(site.get_record(engawa)["kind"] == "terrace", "l'engawa du hameau est là")
+	check(house.extra_doors.size() == 1, "la maison sait qu'un engawa la touche (%s)" % [house.extra_doors])
+	check(_doors(house).size() >= 2, "elle a une porte de plus (%d portes)" % _doors(house).size())
+	var mains := _doors(house).filter(func(d: Dictionary) -> bool: return d.get("main", true))
+	check(mains.size() == 1, "une seule porte principale")
+
+	var eg: PackedVector3Array = site.get_record(engawa)["points"]
+	var ec := BastideStroke.centroid(eg)
+	cam.call("glide_to", ec, 16.0, 0.0)
+	await _wait(3.0)
+	await _shot("engawa_porte")
+	print("La porte glissée sur un autre mur")
+	cam.call("glide_to", Vector3(-4, 0, -2), 30.0, 0.0)
+	await _wait(2.5)
+	_key(KEY_2)
+	await process_frame
+	tool.select(big)
+	await _wait(0.3)
+	var handles: Array = tool.get("_handles")
+	var di := -1
+	for i in handles.size():
+		if handles[i]["kind"] == "door":
+			di = i
+	check(di >= 0, "une poignée de porte")
+	var rec: Dictionary = site.get_record(big)
+	var pts: PackedVector3Array = rec["points"]
+	var old_side := int(rec.get("door", -1))
+	var side := (old_side + 1) % pts.size()
+	if pts[side].distance_to(pts[(side + 1) % pts.size()]) < 3.0:
+		side = (side + 1) % pts.size()
+	var target := pts[side].lerp(pts[(side + 1) % pts.size()], 0.3)
+	var dp: Vector3 = handles[di]["pos"]
+	_mouse("move", _screen(dp))
+	await _wait(0.3)
+	check(tool.get("_hover_handle") == di, "la souris est sur la porte")
+	check(tool.current_hint().begins_with("La porte"), "l'aide le dit")
+	_mouse("down", _screen(dp))
+	await process_frame
+	_held = true
+	var builds := house.last_stats.duplicate()
+	for k in 8:
+		_mouse("move", _screen(dp.lerp(target, (k + 1) / 8.0)), true)
+		await process_frame
+	check(not house.is_building(), "rien ne se recalcule pendant le glissé")
+	_mouse("up", _screen(target))
+	_held = false
+	await _settle_all()
+	var after: Dictionary = site.get_record(big)
+	check(int(after.get("door", -1)) == side, "la porte est sur le mur visé (%d)" % int(after.get("door", -1)))
+	check(absf(float(after.get("door_at", -1.0)) - 0.3) < 0.08, "à la place visée (%.2f)" % float(after.get("door_at", -1.0)))
+	var main_pos := Vector3.INF
+	for d: Dictionary in _doors(house):
+		if d.get("main", true):
+			main_pos = house.transform * (d["pos"] as Vector3)
+	var flat_main := Vector2(main_pos.x, main_pos.z)
+	check(flat_main.distance_to(Vector2(target.x, target.z)) < 1.6, "la maison a percé la porte là (%.2f m)" % flat_main.distance_to(Vector2(target.x, target.z)))
+	await _shot("porte_deplacee")
+	tool.undo()
+	await _settle_all()
+	check(int(site.get_record(big).get("door", -1)) == old_side, "Ctrl+Z remet la porte")
+
+	print("Retirer l'engawa referme la porte")
+	var nd := _doors(house).size()
+	tool.select(engawa)
+	tool.delete_selected()
+	await _settle_all()
+	check(house.extra_doors.is_empty(), "plus de porte en plus")
+	check(_doors(house).size() == nd - 1, "une porte de moins (%d)" % _doors(house).size())
+	tool.undo()
+	await _settle_all()
+	check(_doors(house).size() == nd, "Ctrl+Z la rouvre")
+	print("")
+	print("%s" % ("tout est bon" if _fail == 0 else "%d échec(s)" % _fail))
+	quit(_fail)
+
+
+func _all_built(n: int) -> bool:
+	if site.ids().size() < n:
+		return false
+	for id in site.ids():
+		var node := site.node_of(id)
+		if node == null or node.last_stats.is_empty():
+			return false
+	return site.garden != null and not site.garden.last_stats.is_empty()
+
+
+func check(cond: bool, label: String) -> void:
+	if cond:
+		print("  ok   ", label)
+	else:
+		_fail += 1
+		printerr("  ÉCHEC ", label)
+
+
+func _wait(sec: float) -> void:
+	var t := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t < sec * 1000.0:
+		await process_frame
+
+
+func _screen(p: Vector3) -> Vector2:
+	var field := BastideTerrain.field_for(cam)
+	if field:
+		p.y += field.height(p.x, p.z)
+	return cam.unproject_position(p)
+
+
+func _mouse(type: String, pos: Vector2, pressed := false) -> void:
+	var ev: InputEvent
+	if type == "move":
+		var m := InputEventMouseMotion.new()
+		m.position = pos
+		m.global_position = pos
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		ev = m
+	else:
+		var b := InputEventMouseButton.new()
+		b.position = pos
+		b.global_position = pos
+		b.button_index = MOUSE_BUTTON_LEFT
+		b.pressed = type == "down"
+		ev = b
+	root.push_input(ev)
+
+
+func _wheel(dir: int, shift := false) -> void:
+	for pressed in [true, false]:
+		var b := InputEventMouseButton.new()
+		b.position = root.get_mouse_position()
+		b.button_index = MOUSE_BUTTON_WHEEL_UP if dir > 0 else MOUSE_BUTTON_WHEEL_DOWN
+		b.pressed = pressed
+		b.shift_pressed = shift
+		b.button_mask = MOUSE_BUTTON_MASK_LEFT if _held else 0
+		root.push_input(b)
+
+
+func _shot(shot_name: String) -> void:
+	for i in 6:
+		await process_frame
+	if DisplayServer.get_name() == "headless":
+		return
+	var img := root.get_viewport().get_texture().get_image()
+	img.save_png(out_dir.path_join(shot_name + ".png"))
+	print("capture ", shot_name)
+
+
+func _key(code: Key) -> void:
+	for pressed in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = code
+		e.keycode = code
+		e.pressed = pressed
+		Input.parse_input_event(e)

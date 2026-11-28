@@ -9,6 +9,7 @@ var out_dir := "/tmp/shots"
 var hours := [15.0]
 var only := []   # numéros des vues à capturer (vide : toutes)
 var inside := false   # « dedans » : captures de l'intérieur du premier terrier
+var hill := false   # « colline » : une colline derrière le hameau
 var scene: Node
 var cam: Camera3D
 var site: BastideBuildSite
@@ -52,6 +53,8 @@ func _init() -> void:
 	if args.size() > 2:
 		if args[2] == "dedans":
 			inside = true
+		elif args[2] == "colline":
+			hill = true
 		else:
 			for v in args[2].split(","):
 				only.append(int(v))
@@ -81,6 +84,10 @@ func _run() -> void:
 	site.clear(false)
 	site.garden_style = load(TERRIER)
 	var data := village()
+	if hill:
+		# Une longue colline derrière le hameau, tracée comme en jeu : les terriers s'y creusent.
+		data.push_front({"kind": "hill", "seed": 3, "style": TERRIER, "closed": true,
+			"points": [[-26, 0, -30], [22, 0, -32], [24, 0, -9], [10, 0, -7.5], [-2, 0, -8.5], [-14, 0, -6.5], [-27, 0, -10]]})
 	for i in data.size():
 		data[i]["id"] = i + 1
 	site.from_data(data, false)

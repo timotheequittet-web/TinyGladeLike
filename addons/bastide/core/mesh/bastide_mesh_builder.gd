@@ -270,6 +270,7 @@ func warp_since(since: Dictionary, fn: Callable) -> void:
 ## Construit l'ArrayMesh final. `materials` associe un rôle à un Material (optionnel).
 func commit(materials := {}) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
+	var cpu: Array = []
 	for role in _surfaces:
 		var surf: Surface = _surfaces[role]
 		if surf.v.is_empty():
@@ -287,4 +288,9 @@ func commit(materials := {}) -> ArrayMesh:
 		mesh.surface_set_name(idx, String(role))
 		if materials.has(role):
 			mesh.surface_set_material(idx, materials[role])
+		cpu.append(arrays)
+	# Copie des tableaux côté processeur : la pose sur le relief (BastideDrape) peut
+	# ainsi se faire sur le thread de génération, sans relire le maillage au serveur
+	# de rendu (relecture qui bloque l'image).
+	mesh.set_meta(BastideDrape.CPU_ARRAYS, cpu)
 	return mesh

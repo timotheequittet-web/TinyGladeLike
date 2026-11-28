@@ -303,6 +303,12 @@ func queue_rebuild() -> void:
 
 
 func _start_build() -> void:
+	if is_inside_tree() and _lower_busy():
+		# Un voisin dont on dépend se calcule encore : on attend qu'il ait fini,
+		# sinon on se recalculerait une fois par voisin (le jardin cinq fois de suite
+		# quand on pose une maison). _queued reste vrai : les demandes se regroupent.
+		get_tree().process_frame.connect(_start_build, CONNECT_ONE_SHOT)
+		return
 	_queued = false
 	if not is_inside_tree():
 		return
@@ -311,12 +317,38 @@ func _start_build() -> void:
 		return
 	var job := _prepare_job()
 	var self_ref := weakref(self)
+	var drape := _pending_drape
 	_task_id = WorkerThreadPool.add_task(func() -> void:
 		var result := _timed(job)
+		# Pose sur le relief ici, sur le thread, quand le maillage est gardé côté
+		# processeur (sinon elle se fera sur le thread principal, voir _drape_result).
+		if not drape.is_empty() and BastideDrape.cpu_ready(result):
+			_drape_now(result, drape)
+			result.stats["drape_thread"] = true
 		var me: Object = self_ref.get_ref()
 		if me:
 			me.call_deferred(&"_finish_build", result)
 	, false, "Bastide : génération")
+
+
+## Vrai si une structure d'un niveau inférieur (que celle-ci regarde) est en
+## attente ou en cours de génération.
+func _lower_busy() -> bool:
+	if not uses_context():
+		return false
+	var lvl := context_level()
+	for n in get_tree().get_nodes_in_group(GROUP):
+		if n == self or not n is BastideStructure:
+			continue
+		var s := n as BastideStructure
+		if s.context_enabled and s.is_building() and s.context_level() < lvl:
+			return true
+	return false
+
+
+## Génération demandée ou en cours.
+func is_building() -> bool:
+	return _queued or _task_id >= 0
 
 
 func _prepare_job() -> Callable:
@@ -340,8 +372,13 @@ func _prepare_job() -> Callable:
 
 
 func _drape_result(result: BastideBuildResult, drape: Dictionary) -> void:
-	if result == null or drape.is_empty():
+	if result == null or drape.is_empty() or result.stats.get("drape_thread", false):
 		return
+	_drape_now(result, drape)
+	result.stats["drape_thread"] = false
+
+
+static func _drape_now(result: BastideBuildResult, drape: Dictionary) -> void:
 	var t0 := Time.get_ticks_usec()
 	BastideDrape.apply(result, drape["field"], drape["xf"], drape["mode"], drape["min_lift"])
 	result.stats["drape_ms"] = snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.1)

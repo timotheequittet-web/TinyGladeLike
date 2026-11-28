@@ -14,12 +14,33 @@ extends RefCounted
 
 enum Mode { NONE, FOLLOW, RIGID }
 
+## Méta d'un ArrayMesh : ses tableaux de sommets gardés côté processeur (un Array
+## par surface). Sans elle, il faut relire le maillage au serveur de rendu, ce qui
+## n'est possible sans blocage que sur le thread principal.
+const CPU_ARRAYS := &"bastide_cpu_arrays"
+
 ## Sommets considérés comme le pied de la structure.
 const FOOT := 0.05
 ## Le pied s'enfonce un peu sous le sol : jamais de jour entre la pierre et l'herbe.
 const SINK := 0.08
 ## Descente du pied au-delà de laquelle on parle de soubassement (m).
 const SOCLE_MARK := 0.2
+
+
+## Vrai si la pose peut se faire sur n'importe quel thread (maillage gardé côté processeur).
+static func cpu_ready(result: BastideBuildResult) -> bool:
+	return result != null and (result.mesh == null or _has_cpu(result.mesh))
+
+
+static func _has_cpu(mesh: ArrayMesh) -> bool:
+	return mesh.has_meta(CPU_ARRAYS) and (mesh.get_meta(CPU_ARRAYS) as Array).size() == mesh.get_surface_count()
+
+
+## Tableaux d'une surface, sans relecture au serveur de rendu quand c'est possible.
+static func surface_arrays(mesh: ArrayMesh, s: int) -> Array:
+	if _has_cpu(mesh):
+		return ((mesh.get_meta(CPU_ARRAYS) as Array)[s] as Array).duplicate()
+	return mesh.surface_get_arrays(s)
 
 
 ## `xf` : repère local du nœud → monde. Retourne la hauteur de pose (RIGID) ou 0.
@@ -61,7 +82,7 @@ static func _rigid_lift(result: BastideBuildResult, field: BastideHeightField, x
 	var any := false
 	if result.mesh:
 		for s in result.mesh.get_surface_count():
-			var v: PackedVector3Array = result.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+			var v: PackedVector3Array = surface_arrays(result.mesh, s)[Mesh.ARRAY_VERTEX]
 			for p in v:
 				if p.y < FOOT:
 					var w := xf * p
@@ -96,8 +117,9 @@ static func _points(pts: PackedVector3Array, field: BastideHeightField, xf: Tran
 
 static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float) -> ArrayMesh:
 	var out := ArrayMesh.new()
+	var cpu: Array = []
 	for s in src.get_surface_count():
-		var arr := src.surface_get_arrays(s)
+		var arr := surface_arrays(src, s)
 		# Surface vide ou illisible : on la laisse de côté plutôt que d'échouer.
 		if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 			continue
@@ -122,10 +144,13 @@ static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, in
 			var shift: int = Mesh.ARRAY_FORMAT_CUSTOM_BASE + c * Mesh.ARRAY_FORMAT_CUSTOM_BITS
 			flags |= fmt & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << shift)
 		out.add_surface_from_arrays(src.surface_get_primitive_type(s), arr, [], {}, flags)
+		cpu.append(arr)
 		var o := out.get_surface_count() - 1
 		out.surface_set_material(o, src.surface_get_material(s))
 		out.surface_set_name(o, src.surface_get_name(s))
 	out.custom_aabb = AABB()
+	if cpu.size() == out.get_surface_count():
+		out.set_meta(CPU_ARRAYS, cpu)
 	return out
 
 
@@ -138,7 +163,7 @@ static func clip_water(result: BastideBuildResult, field: BastideHeightField, xf
 	if result.mesh:
 		var out := ArrayMesh.new()
 		for s in result.mesh.get_surface_count():
-			var arr := result.mesh.surface_get_arrays(s)
+			var arr := surface_arrays(result.mesh, s)
 			if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array) \
 					or arr[Mesh.ARRAY_INDEX] != null or result.mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
 				out.add_surface_from_arrays(result.mesh.surface_get_primitive_type(s), arr)

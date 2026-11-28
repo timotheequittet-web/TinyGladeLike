@@ -8,7 +8,7 @@ extends Resource
 ## aussi le jardin (pas japonais et lanternes de pierre, ou chemin de terre et
 ## clôture de bois).
 
-enum FenceKind { STONE, BAMBOO, HEDGE }
+enum FenceKind { STONE, BAMBOO, HEDGE, WOOD }
 
 @export_group("Sol")
 @export var ground_color: Color = Color(0.42, 0.55, 0.3):

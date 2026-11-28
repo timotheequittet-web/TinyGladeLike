@@ -320,9 +320,7 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var at := float(rec.get("door_at", -1.0))
 		if not is_equal_approx(b.door_at, at):
 			b.door_at = at
-		var extra := engawa_doors(rec)
-		if extra != b.extra_doors:
-			b.extra_doors = extra
+		_set_engawa_doors(b, rec)
 		b.set_footprint(local)
 	elif node is BastideWall:
 		var w := node as BastideWall
@@ -374,7 +372,9 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 
 
 ## Portes qu'ouvrent les engawa collés contre cette maison : Vector2(côté, place 0..1).
-func engawa_doors(house: Dictionary) -> Array:
+## Une terrasse posée devant la porte principale ne perce pas de porte en plus : elle
+## sert d'entrée (`main_door` : place de la porte principale dans le chantier, ou INF).
+func engawa_doors(house: Dictionary, main_door := Vector3.INF) -> Array:
 	var out: Array = []
 	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
 	if hp.size() < 3:
@@ -392,6 +392,8 @@ func engawa_doors(house: Dictionary) -> Array:
 				var qq := Vector2(q.x, q.z)
 				if qq.distance_to(Geometry2D.get_closest_point_to_segment(qq, a, b)) < BastideTerraceRules.HOUSE_GAP + 0.35:
 					counts[i] = int(counts.get(i, 0)) + 1
+		if main_door != Vector3.INF and _near_poly(main_door, tp, 0.9):
+			continue
 		for i: int in counts:
 			if counts[i] < 2:
 				continue
@@ -407,6 +409,58 @@ func engawa_doors(house: Dictionary) -> Array:
 	return out
 
 
+## Terrasses collées contre la maison (contours à plat, repère du chantier).
+func _hugging_terraces(house: Dictionary) -> Array:
+	var out: Array = []
+	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
+	for id in _records:
+		var t: Dictionary = _records[id]
+		if t.get("kind", "") != "terrace":
+			continue
+		var tp: PackedVector3Array = t["points"]
+		var near := 0
+		for q in tp:
+			if _near_poly(q, hp, BastideTerraceRules.HOUSE_GAP + 0.35):
+				near += 1
+		if near >= 2:
+			out.append(tp)
+	return out
+
+
+static func _near_poly(p: Vector3, poly: PackedVector3Array, dist: float) -> bool:
+	var q := Vector2(p.x, p.z)
+	var flat := PackedVector2Array()
+	for v in poly:
+		flat.append(Vector2(v.x, v.z))
+	if Geometry2D.is_point_in_polygon(q, flat):
+		return true
+	for i in flat.size():
+		if q.distance_to(Geometry2D.get_closest_point_to_segment(q, flat[i], flat[(i + 1) % flat.size()])) < dist:
+			return true
+	return false
+
+
+## Portes en plus et terrasses devant les portes d'une maison.
+func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
+	var main := Vector3.INF
+	var hp: PackedVector3Array = rec.get("points", PackedVector3Array())
+	var side := int(rec.get("door", -1))
+	if side >= 0 and side < hp.size():
+		var at := float(rec.get("door_at", -1.0))
+		main = hp[side].lerp(hp[(side + 1) % hp.size()], at if at >= 0.0 else 0.5)
+	else:
+		for d: Dictionary in b.last_anchors.get("doors", []):
+			if d.get("main", true):
+				main = Transform3D(b.transform.basis.orthonormalized(), b.position) * (d["pos"] as Vector3)
+		main.y = 0.0
+	var extra := engawa_doors(rec, main)
+	if extra != b.extra_doors:
+		b.extra_doors = extra
+	var covered := _hugging_terraces(rec)
+	if covered != b.covered_by:
+		b.covered_by = covered
+
+
 ## Un engawa posé, bougé ou retiré : les maisons voisines ouvrent (ou referment) une porte.
 func _sync_engawa_doors() -> void:
 	for id in _records:
@@ -414,9 +468,7 @@ func _sync_engawa_doors() -> void:
 		var node := node_of(id)
 		if r.get("kind", "") != "house" or not node is BastideBuilding or node.is_queued_for_deletion():
 			continue
-		var extra := engawa_doors(r)
-		if extra != (node as BastideBuilding).extra_doors:
-			(node as BastideBuilding).extra_doors = extra
+		_set_engawa_doors(node as BastideBuilding, r)
 
 
 func style_of(rec: Dictionary) -> BastideStyle:

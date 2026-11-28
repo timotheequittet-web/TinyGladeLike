@@ -39,7 +39,7 @@ extends Node3D
 
 enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL }
 ## Variantes du mode MUR.
-enum WallVariant { ROOFED, DRY_STONE, BAMBOO }
+enum WallVariant { ROOFED, DRY_STONE, BAMBOO, WOOD }
 
 signal mode_changed(mode: Mode)
 signal variant_changed(variant: WallVariant)
@@ -150,6 +150,7 @@ var _raw := PackedVector3Array()
 var _frozen := PackedVector3Array()
 var _frozen_at := 0
 var _merge_id := -1
+var _annex_of := -1  # maison contre laquelle on accole une annexe (-1 : aucune)
 
 # Sélection, survol, poignées.
 var selected := -1
@@ -428,7 +429,7 @@ func cycle_farm_kind() -> void:
 ## Variante suivante du mode MUR (et passe en mode MUR).
 func cycle_wall_variant() -> void:
 	mode = Mode.WALL
-	wall_variant = ((int(wall_variant) + 1) % 3) as WallVariant
+	wall_variant = ((int(wall_variant) + 1) % 4) as WallVariant
 
 
 func cancel_draft() -> void:
@@ -438,6 +439,7 @@ func cancel_draft() -> void:
 	if _merge_id >= 0 and site.node_of(_merge_id):
 		site.node_of(_merge_id).visible = true
 	_merge_id = -1
+	_annex_of = -1
 	_raw.clear()
 	_ink_mesh.clear_surfaces()
 	if _state == _State.DRAWING or _state == _State.PRESSING:
@@ -921,6 +923,7 @@ func _start_draw() -> void:
 	_frozen_at = 0
 	_draft_rec = _new_record(_draw_kind())
 	_merge_id = -1
+	_annex_of = -1
 	_emit_hint()
 
 
@@ -959,7 +962,7 @@ func _new_record(kind: String) -> Dictionary:
 		"style": style.resource_path,
 	}
 	if kind == "fence":
-		rec["variant"] = 1 if wall_variant == WallVariant.BAMBOO else 0
+		rec["variant"] = {WallVariant.BAMBOO: 1, WallVariant.WOOD: BastideGardenStyle.FenceKind.WOOD}.get(wall_variant, 0)
 	if kind == "terrace":
 		rec["entry"] = -1
 	if kind == "forest":
@@ -1075,12 +1078,29 @@ func _draw_house(g: Vector3) -> void:
 		var hp: PackedVector3Array = house["points"]
 		var edge := hp[1] - hp[0]
 		rect = _clamp_rect(BastideStroke.rectangle(_press_ground, g, edge, house_snap, house_min_side))
-		var merged := BastideStroke.union(hp, rect)
-		if merged.size() >= 4:
-			pts = merged
-		else:
+		var annex := not Geometry2D.is_point_in_polygon(Vector2(_press_ground.x, _press_ground.z), BastideOrientationRules.flat(hp))
+		if annex:
+			# Tiré depuis l'extérieur : une annexe accolée (sa propre hauteur), pas
+			# un agrandissement. On la pousse hors de la maison, contre sa façade.
+			pts = _push_out(rect, hp, edge)
+			if _annex_of != target:
+				_annex_of = target
+				var big := site.node_of(target)
+				var f := int(big.last_anchors.get("floors", 2)) if big else 2
+				_draft_rec["floors"] = maxi(1, f - 1)
+				_emit_hint()
 			target = -1
-			pts = rect
+		else:
+			var merged := BastideStroke.union(hp, rect)
+			if merged.size() >= 4:
+				pts = merged
+			else:
+				target = -1
+				pts = rect
+	if target < 0 and _annex_of >= 0 and (_overlapping_house(rect) < 0 or _overlapping_house(rect) != _annex_of):
+		_annex_of = -1
+		_draft_rec["floors"] = 0
+		_emit_hint()
 	if target != _merge_id:
 		if _merge_id >= 0 and site.node_of(_merge_id):
 			site.node_of(_merge_id).visible = true
@@ -1097,6 +1117,34 @@ func _draw_house(g: Vector3) -> void:
 	_draft_rec["points"] = pts
 	_draw_ink(pts, true)
 	_update_draft()
+
+
+## Pousse le rectangle `rect` hors du contour `house` (dans le repère de sa façade
+## `edge`), du plus court côté : l'annexe vient se coller contre la maison.
+func _push_out(rect: PackedVector3Array, house: PackedVector3Array, edge: Vector3) -> PackedVector3Array:
+	var u := Vector3(edge.x, 0.0, edge.z).normalized()
+	var v := Vector3(-u.z, 0.0, u.x)
+	var rmin := Vector2(INF, INF)
+	var rmax := -rmin
+	var hmin := Vector2(INF, INF)
+	var hmax := -hmin
+	for p in rect:
+		var q := Vector2(p.dot(u), p.dot(v))
+		rmin = rmin.min(q)
+		rmax = rmax.max(q)
+	for p in house:
+		var q := Vector2(p.dot(u), p.dot(v))
+		hmin = hmin.min(q)
+		hmax = hmax.max(q)
+	var moves: Array = [u * (hmax.x - rmin.x), -u * (rmax.x - hmin.x), v * (hmax.y - rmin.y), -v * (rmax.y - hmin.y)]
+	var best: Vector3 = moves[0]
+	for m: Vector3 in moves:
+		if m.length() < best.length():
+			best = m
+	var out := PackedVector3Array()
+	for p in rect:
+		out.append(p + best)
+	return out
 
 
 ## Terrasse : rectangle tiré à la souris, aligné sur la façade la plus proche ;
@@ -1705,6 +1753,8 @@ func current_hint() -> String:
 				return "Tire la terrasse  ·  contre une maison, elle devient un engawa  ·  molette : tourner (%s)" % _steps_text(place_steps)
 			if _merge_id >= 0:
 				return "Relâche pour agrandir la maison"
+			if _annex_of >= 0:
+				return "Relâche : une annexe collée à la maison  ·  + / − ensuite pour ses étages"
 			return "Tire pour donner sa taille à la maison  ·  molette : tourner (%s)" % _steps_text(place_steps)
 		_State.DRAGGING:
 			if _drag_handle.get("kind", "") == "door":
@@ -1740,7 +1790,7 @@ func current_hint() -> String:
 		return "Clic : sélectionner"
 	match mode:
 		Mode.WALL:
-			var names := ["muret à petit toit", "muret de pierres sèches", "clôture de bambou"]
+			var names := ["muret à petit toit", "muret de pierres sèches", "clôture de bambou", "barrière de bois"]
 			if style and style.get_garden_style().soft_fence == BastideGardenStyle.FenceKind.HEDGE:
 				names[2] = "haie fleurie"
 			return "Maintiens le clic et dessine un %s  ·  V : changer" % names[int(wall_variant)]

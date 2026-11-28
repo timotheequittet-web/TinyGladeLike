@@ -37,7 +37,7 @@ extends Node3D
 ## Le nœud ne contient aucune règle de génération : il fabrique des records et les
 ## confie au BastideBuildSite, qui fait le reste.
 
-enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL }
+enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL, PLATEAU }
 ## Variantes du mode MUR.
 enum WallVariant { ROOFED, DRY_STONE, BAMBOO }
 
@@ -87,6 +87,7 @@ signal history_changed(can_undo: bool, can_redo: bool)
 ## Surface minimale d'une forêt (m²).
 @export var forest_min_area := 60.0
 @export var hill_min_area := 25.0
+@export var plateau_min_area := 16.0
 ## Sorte des étangs tracés en mode ÉTANG (voir BastidePondBuilder.Kind).
 @export var pond_kind := BastidePondBuilder.Kind.GARDEN:
 	set(value):
@@ -314,6 +315,18 @@ func change_floors(delta: int) -> void:
 	if selected < 0 or not site.has(selected):
 		return
 	var before: Dictionary = site.get_record(selected)
+	if before["kind"] == "plateau":
+		var lv := float(before.get("level", NAN))
+		var pn := site.node_of(selected) as BastidePlateau
+		if is_nan(lv) and pn:
+			lv = pn.level
+		if is_nan(lv):
+			return
+		var up := before.duplicate(true)
+		up["level"] = lv + delta
+		_commit("Hauteur du palier", [[selected, before, up]], true)
+		edited.emit()
+		return
 	if before["kind"] != "house":
 		return
 	var node := site.node_of(selected)
@@ -696,6 +709,8 @@ func _on_key(k: InputEventKey) -> void:
 					mode = Mode.FARM
 				elif k.keycode == KEY_K:
 					mode = Mode.HILL
+				elif k.keycode == KEY_L:
+					mode = Mode.PLATEAU
 				elif k.keycode == KEY_R:
 					reroll_selected()
 				elif k.keycode == KEY_G:
@@ -810,6 +825,8 @@ func _draw_kind() -> String:
 			return "farm"
 		Mode.HILL:
 			return "hill"
+		Mode.PLATEAU:
+			return "plateau"
 	return "wall" if wall_variant == WallVariant.ROOFED else "fence"
 
 
@@ -836,7 +853,7 @@ func _new_record(kind: String) -> Dictionary:
 	if kind == "farm":
 		rec["farm_kind"] = int(farm_kind)
 		rec["closed"] = true
-	if kind == "hill":
+	if kind == "hill" or kind == "plateau":
 		rec["closed"] = true
 	return rec
 
@@ -879,7 +896,7 @@ func _draw_wall(g: Vector3) -> void:
 		else:
 			_draw_ink(BastideStroke.wall_path(control, false, 0.6), false)
 		return
-	if _draft_rec["kind"] in ["forest", "hill"]:
+	if _draft_rec["kind"] in ["forest", "hill", "plateau"]:
 		# Une forêt est toujours une zone : le contour se referme tout seul. Elle
 		# n'apparaît qu'au relâcher (des centaines d'arbres : pas de fantôme en direct).
 		_draft_rec["points"] = control
@@ -1049,10 +1066,17 @@ func _finish_draw() -> void:
 	_ink_mesh.clear_surfaces()
 	var rec := _draft_rec
 	var pts: PackedVector3Array = rec.get("points", PackedVector3Array())
-	if rec.get("kind") in ["forest", "pond", "farm", "hill"]:
-		var min_area: float = {"forest": forest_min_area, "pond": pond_min_area, "farm": farm_min_area, "hill": hill_min_area}[rec.get("kind")]
+	if rec.get("kind") in ["forest", "pond", "farm", "hill", "plateau"]:
+		var min_area: float = {"forest": forest_min_area, "pond": pond_min_area, "farm": farm_min_area, "hill": hill_min_area,
+			"plateau": plateau_min_area}[rec.get("kind")]
 		if pts.size() >= 3 and absf(BastideStroke.signed_area(pts)) >= min_area:
 			rec["points"] = BastideStroke.ensure_direct(pts)
+			if rec.get("kind") == "plateau":
+				# Hauteur : 3 m au-dessus du sol autour (un palier dessiné sur un autre
+				# monte au-dessus de lui). + / − la changent ensuite.
+				var terrain := BastideTerrain.find(site)
+				rec["level"] = BastidePlateauShape.auto_level(BastidePlateauShape.outline(rec["points"]),
+						terrain.field if terrain else null)
 			_update_draft()
 			_draft.mesh_transparency = 0.0
 			_draft.mesh_overlay = null
@@ -1474,6 +1498,8 @@ func current_hint() -> String:
 				return "Fais le tour du champ, relâche pour le cultiver"
 			if mode == Mode.HILL:
 				return "Fais le tour de la colline, relâche pour la faire monter"
+			if mode == Mode.PLATEAU:
+				return "Fais le tour du palier, relâche pour l'élever"
 			if mode == Mode.TERRACE:
 				if _terrace_engawa:
 					return "Relâche : un engawa le long de la façade"
@@ -1498,6 +1524,8 @@ func current_hint() -> String:
 		var kind: String = site.get_record(selected)["kind"]
 		if _rot_blocked:
 			return "Elle toucherait une autre maison : on reste là  ·  Maj + molette dans l'autre sens"
+		if kind == "plateau":
+			return "Palier  ·  + / − : plus haut, plus bas  ·  un chemin qui passe le bord devient un escalier  ·  Suppr : retirer"
 		if kind == "house":
 			return "%s  ·  G : autre silhouette  ·  + / − : étages  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer" % selected_silhouette_name().capitalize()
 		return "Poignées : retoucher  ·  Maj + molette : tourner  ·  R : autre variation  ·  Suppr : retirer"
@@ -1524,6 +1552,8 @@ func current_hint() -> String:
 					if int(farm_kind) != 1 else "Maintiens le clic et fais le tour d'une rizière  ·  sur une pente : des terrasses  ·  V : changer"
 		Mode.HILL:
 			return "Maintiens le clic et fais le tour d'une colline  ·  un terrier posé contre elle s'y creuse"
+		Mode.PLATEAU:
+			return "Maintiens le clic et fais le tour d'un palier  ·  dessine-en un autre dessus pour monter en terrasses"
 		Mode.POND:
 			var pnames := ["étang de jardin", "source chaude", "mare sauvage"]
 			return "Maintiens le clic et fais le tour d'un %s  ·  un chemin qui le traverse aura son pont  ·  V : changer" % pnames[int(pond_kind)] \

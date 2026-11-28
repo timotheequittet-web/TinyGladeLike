@@ -78,6 +78,7 @@ func _init() -> void:
 	_test_orientation()
 	# Maisons-terriers et catalogue des styles.
 	_test_burrows()
+	_test_plateaus()
 	# Intérieurs.
 	_test_interior_plan()
 	_test_interior_stairs_rules()
@@ -1923,3 +1924,29 @@ func _test_burrows() -> void:
 	var last := BastideStyleCatalog.style(BastideStyleCatalog.size() - 1)
 	check(BastideStyleCatalog.next(last) == BastideStyleCatalog.style(0), "Tab revient au premier style après le dernier")
 	check(BastideStyleCatalog.index_of(st) >= 0, "le terrier est au catalogue")
+
+
+func _test_plateaus() -> void:
+	print("Paliers")
+	var st: BastideStyle = load(JAPANESE_PATH)
+	st.prepare()
+	var field := BastideHeightField.flat(Vector2(-40, -40), 1.0, 81, 81)
+	var pts := PackedVector3Array([Vector3(-8, 0, -6), Vector3(8, 0, -6), Vector3(8, 0, 6), Vector3(-8, 0, 6)])
+	var poly := BastidePlateauShape.outline(pts)
+	check(poly.size() > 20 and BastidePolygon.signed_area(poly) > 150.0, "contour adouci : %d sommets" % poly.size())
+	check(is_equal_approx(BastidePlateauShape.auto_level(poly, field), 3.0), "hauteur proposée : 3 m au-dessus du sol")
+	var cv := BastidePlateauShape.carve(poly, 4.0, field)
+	var hs: PackedFloat32Array = cv["heights"]
+	var ci := 40 - int(cv["i0"])
+	var cj := 40 - int(cv["j0"])
+	check(is_equal_approx(hs[cj * int(cv["w"]) + ci], 4.0) and is_nan(hs[0]), "le sol monte à plat dedans, intact dehors")
+	var path := {"points": PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 0, 12), Vector3(0, 0, 20)]), "width": 1.6}
+	var r := BastidePlateauShape.build(poly, 4.0, Transform3D.IDENTITY, field, st, 3, [path], true)
+	check(r.mesh != null and r.mesh.get_faces().size() > 600 and not r.collision_faces.is_empty(), "mur de soutènement et collisions")
+	check(int(r.stats.get("stairs", 0)) == 1, "un chemin qui passe le bord : un escalier")
+	var lo := INF
+	for v in r.mesh.get_faces():
+		lo = minf(lo, v.y)
+	check(lo < -0.2, "le pied du mur descend jusqu'au sol (%.2f)" % lo)
+	var flat := BastidePlateauShape.build(poly, 0.2, Transform3D.IDENTITY, field, st, 3, [path], false)
+	check(int(flat.stats.get("stairs", 0)) == 0, "palier presque au ras du sol : pas d'escalier")

@@ -110,6 +110,14 @@ var _holes := PackedByteArray()
 ## Relief d'origine + collines seules (sans buttes ni entailles) : ce sur quoi un
 ## terrier se creuse.
 var hills_field: BastideHeightField
+## Relief d'origine + collines + paliers (sans champs, étangs ni buttes) : le sol sur
+## lequel champs, étangs et terriers se calent.
+var relief_field: BastideHeightField
+
+
+## Le sol « naturel » (relief_field), ou le relief d'origine avant le premier calcul.
+func natural_field() -> BastideHeightField:
+	return relief_field if relief_field else base_field
 var _chunks := {}  # Vector2i -> MeshInstance3D
 
 var _body: StaticBody3D
@@ -217,10 +225,6 @@ func _carved(base: BastideHeightField) -> BastideHeightField:
 	_paint = PackedColorArray()
 	_paint.resize(f.width * f.depth)
 	_paint.fill(Color(0, 0, 0, 1))
-	# Les champs d'abord (sol abaissé sous la terre cultivée), puis les étangs.
-	for c: Dictionary in _carves.values():
-		if c.get("type", "pond") == "floor":
-			_apply_floor(f, c)
 	# Collines tracées à la main : le sol monte.
 	for c: Dictionary in _carves.values():
 		if c.get("type", "pond") == "hill":
@@ -233,6 +237,13 @@ func _carved(base: BastideHeightField) -> BastideHeightField:
 	plateaus.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["level"]) < float(b["level"]))
 	for c: Dictionary in plateaus:
 		_apply_set(f, c)
+	# Le relief « naturel » (collines et paliers) : champs et étangs s'y calent.
+	relief_field = BastideHeightField.flat(base.origin, base.cell, base.width, base.depth)
+	relief_field.heights = f.heights.duplicate()
+	# Les champs (sol abaissé sous la terre cultivée), puis plus bas les étangs.
+	for c: Dictionary in _carves.values():
+		if c.get("type", "pond") == "floor":
+			_apply_floor(f, c)
 	hills_field = BastideHeightField.flat(base.origin, base.cell, base.width, base.depth)
 	hills_field.heights = f.heights.duplicate()
 	# Buttes des maisons-terriers : le sol monte (jamais ne descend)…
@@ -256,7 +267,7 @@ func _carved(base: BastideHeightField) -> BastideHeightField:
 	for c: Dictionary in _carves.values():
 		if c.get("type", "pond") in ["floor", "mound", "hill", "plateau"]:
 			continue
-		BastidePondShape.apply(f, base, _paint, c)
+		BastidePondShape.apply(f, relief_field, _paint, c)
 		f.waters.append({"poly": c["poly"], "level": c["level"], "rect": BastidePondShape.rect_of(c["poly"])})
 	return f
 
@@ -321,7 +332,7 @@ func _apply_carves() -> void:
 ## Les structures posées sur la zone creusée se reposent sur le nouveau sol (sauf
 ## les étangs : ils se calent sur le sol d'origine).
 func _rebuild_near(n: Node, r: Rect2) -> void:
-	if n is BastideStructure and not n is BastidePond and not n is BastideFarm and not n is BastideHill:
+	if n is BastideStructure and not n is BastideHill:
 		var s := n as BastideStructure
 		var mi := s.get_mesh_instance()
 		var hit := false

@@ -63,7 +63,9 @@ static func from_entries(entries: Array) -> BastideGardenContext:
 					c.houses.append({"footprint": fp, "doors": d.get("doors", []),
 						"overhang": float(d.get("overhang", 0.6)), "rect": _rect2(fp, 1.0)})
 			"wall":
-				c.walls.append(_line(d, float(d.get("thickness", 0.6))))
+				var we := _line(d, float(d.get("thickness", 0.6)))
+				we["plateau"] = bool(d.get("plateau", false))
+				c.walls.append(we)
 			"fence":
 				c.fences.append(_line(d, float(d.get("thickness", 0.5))))
 			"path":

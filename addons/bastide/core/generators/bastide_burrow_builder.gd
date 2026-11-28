@@ -575,7 +575,8 @@ static func _ring(mb: BastideMeshBuilder, fr: Frame, role: StringName, cx: float
 		var low := INF
 		for q: Vector2 in pts:
 			low = minf(low, q.y)
-		if low < -0.02 and (pts[0] as Vector2).y < 0.0 and (pts[1] as Vector2).y < 0.0:
+		# Sous le seuil : pas de pierre écrasée en pointe, le seuil la remplace.
+		if low < 0.0:
 			continue
 		var kk: Array = []
 		# Le dessus d'un bloc (4 derniers coins) est sa face dessinée : ici l'avant.
@@ -1328,28 +1329,43 @@ static func _bench(mb: BastideMeshBuilder, fr: Frame, x: float, z: float, coll: 
 ## Pièce de la butte : sous la voûte, il reste toujours de l'herbe au-dessus.
 static func _plan_room(fr: Frame, m: Mound, depth: float) -> void:
 	var zi := m.face_z(m.cx) + 0.24
-	# La pièce grandit avec le terrier : plus large, plus profonde.
+	# Voûte : sous la façade près de l'entrée ; jamais plus basse qu'on ne tient debout.
+	var top := fr.face_top(m.cx) - LIP_DROP - 0.12
+	m.vault_h = clampf(minf(top, 2.45), 2.25, 2.6)
+	m.wall_h = 1.45
+	# La pièce grandit avec le terrier, mais reste sous l'herbe : on la rétrécit
+	# (largeur puis profondeur) tant que la voûte dépasserait de la butte.
 	var rw := clampf(m.w * 0.42, m.face_half * 0.8 - 0.15, 5.5)
 	var rd := clampf(depth * 0.8, 3.2, 6.5)
+	var min_rw := maxf(m.face_half * 0.55, 1.9)
+	for it in 40:
+		m.room = Rect2(m.cx - rw, zi, rw * 2.0, rd)
+		var worst := _vault_excess(fr, m)
+		if worst <= 0.0:
+			break
+		if rw > min_rw and (rw >= rd * 0.6 or rd <= 3.0):
+			rw = maxf(min_rw, rw - 0.25)
+		elif rd > 3.0:
+			rd = maxf(3.0, rd - 0.25)
+		else:
+			# Plus petite pièce possible : la voûte s'abaisse un peu, sans descendre
+			# sous la hauteur d'homme.
+			m.wall_h = maxf(1.2, m.wall_h - worst)
+			m.vault_h = maxf(2.1, m.vault_h - worst)
+			break
 	m.room = Rect2(m.cx - rw, zi, rw * 2.0, rd)
-	# Voûte : sous la façade près de l'entrée, et sous la butte (marge d'herbe) partout.
-	var top := fr.face_top(m.cx) - LIP_DROP - 0.12
-	var low := INF
-	for k in 9:
-		var x := lerpf(m.room.position.x, m.room.end.x, k / 8.0)
-		for j in 6:
-			var z := lerpf(zi, m.room.end.y, j / 5.0)
-			low = minf(low, fr.surface(x, z) - 0.55)
-	m.vault_h = clampf(minf(top, 2.45), 2.0, 2.6)
-	m.wall_h = clampf(minf(low, 1.35), 1.0, 1.35)
-	# Les côtés de la voûte restent sous l'herbe : on les abaisse s'il le faut.
-	for k in 9:
-		var x := lerpf(m.room.position.x, m.room.end.x, k / 8.0)
-		var room_top := INF
-		for j in 6:
-			room_top = minf(room_top, fr.surface(x, lerpf(zi, m.room.end.y, j / 5.0)) - 0.4)
-		if m.ceil_at(x) > room_top and absf(x - m.cx) > 0.3:
-			m.vault_h = maxf(m.wall_h + 0.4, m.vault_h - (m.ceil_at(x) - room_top))
+
+
+## De combien la voûte (et 0,4 m d'herbe et de terre) dépasse la butte, au pire.
+static func _vault_excess(fr: Frame, m: Mound) -> float:
+	var worst := -INF
+	for k in 11:
+		var x := lerpf(m.room.position.x, m.room.end.x, k / 10.0)
+		var c := m.ceil_at(x)
+		for j in 7:
+			var z := lerpf(m.room.position.y, m.room.end.y, j / 6.0)
+			worst = maxf(worst, c + 0.4 - fr.surface(x, z))
+	return worst
 
 
 static func _interior(fr: Frame, m: Mound, door_r: float, holes: Array, style: BastideStyle,
@@ -1390,8 +1406,11 @@ static func _interior(fr: Frame, m: Mound, door_r: float, holes: Array, style: B
 		var rows := ceili(maxf(ya, yb) / 0.16)
 		for j in rows:
 			var y0 := j * 0.16
-			var y1 := minf((j + 1) * 0.16, minf(ya, yb))
-			if y1 <= y0:
+			# Le haut suit la voûte (pas de marches le long du plafond).
+			var ta := clampf((j + 1) * 0.16, y0, ya)
+			var tb := clampf((j + 1) * 0.16, y0, yb)
+			var y1 := maxf(ta, tb)
+			if y1 <= y0 + 0.001:
 				continue
 			var c := Vector2((xa + xb) * 0.5, (y0 + y1) * 0.5)
 			var skip := false
@@ -1399,7 +1418,7 @@ static func _interior(fr: Frame, m: Mound, door_r: float, holes: Array, style: B
 				if c.distance_to(Vector2(hole[0], hole[1])) < float(hole[2]) + 0.02:
 					skip = true
 			if not skip:
-				mb.add_quad(ROLE_BODY, fr.p(xa, y0, zi), fr.p(xb, y0, zi), fr.p(xb, y1, zi), fr.p(xa, y1, zi), fwd, ca, ca, ca, ca)
+				mb.add_quad(ROLE_BODY, fr.p(xa, y0, zi), fr.p(xb, y0, zi), fr.p(xb, tb, zi), fr.p(xa, ta, zi), fwd, ca, ca, ca, ca)
 	# Murs des côtés.
 	for s in [-1.0, 1.0]:
 		var x: float = x1 if s > 0.0 else x0
@@ -1465,8 +1484,13 @@ static func _interior(fr: Frame, m: Mound, door_r: float, holes: Array, style: B
 		var a := 0.6 + k * 2.6
 		var sc := tc + Vector2(cos(a), sin(a)) * 0.85
 		_box(mb, fr, ROLE_WOOD, sc.x - 0.17, sc.x + 0.17, 0.0, 0.44, sc.y - 0.17, sc.y + 0.17, tw.lightened(0.05), tw.darkened(0.35))
+	var solid: Array = []   # boîtes de collision du mobilier : [x0, x1, z0, z1, h]
+	_cozy(mb, fr, m, x0, x1, zi, zb, hx, tc, wood, solid)
 	# Collision : plancher, murs.
 	if coll:
+		for bx: Array in solid:
+			coll.add_box([fr.p(bx[0], 0.0, bx[2]), fr.p(bx[1], 0.0, bx[2]), fr.p(bx[1], 0.0, bx[3]), fr.p(bx[0], 0.0, bx[3]),
+				fr.p(bx[0], bx[4], bx[2]), fr.p(bx[1], bx[4], bx[2]), fr.p(bx[1], bx[4], bx[3]), fr.p(bx[0], bx[4], bx[3])])
 		var e := 0.2
 		var q := func(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
 			coll.collision_faces.append_array(PackedVector3Array([a, b, c, a, c, d]))
@@ -1501,6 +1525,97 @@ static func _interior(fr: Frame, m: Mound, door_r: float, holes: Array, style: B
 	var dp := fr.o + fr.x * m.cx + fr.z * zi
 	il.door = {"pos": dp, "inward": fr.z}
 	return [res, il]
+
+
+## Ce qui rend la pièce habitée : lambris de bois, tapis rond, buffet garni de
+## pots et d'assiettes, lit à courtepointe, étagère au-dessus de l'âtre.
+static func _cozy(mb: BastideMeshBuilder, fr: Frame, m: Mound, x0: float, x1: float, zi: float, zb: float,
+		hx: float, tc: Vector2, wood: Color, solid: Array) -> void:
+	var dark := wood.darkened(0.25)
+	var panel := wood.lightened(0.06)
+	# Lambris : panneaux de bois en bas des murs du fond et des côtés, lisse en haut.
+	var lh := 0.85
+	var np := maxi(3, roundi((x1 - x0) / 0.55))
+	for i in np:
+		var xa := lerpf(x0, x1, float(i) / np) + 0.015
+		var xb := lerpf(x0, x1, float(i + 1) / np) - 0.015
+		_box(mb, fr, ROLE_WOOD, xa, xb, 0.0, lh, zb - 0.04, zb - 0.005, panel if i % 2 == 0 else panel.darkened(0.06), dark, 0.01)
+	_box(mb, fr, ROLE_WOOD, x0, x1, lh, lh + 0.06, zb - 0.07, zb - 0.005, dark, dark.darkened(0.3), 0.01)
+	var ns := maxi(3, roundi((zb - zi) / 0.55))
+	for s in [-1.0, 1.0]:
+		var xw: float = x1 if s > 0.0 else x0
+		for i in ns:
+			var za := lerpf(zi, zb, float(i) / ns) + 0.015
+			var zz := lerpf(zi, zb, float(i + 1) / ns) - 0.015
+			_box(mb, fr, ROLE_WOOD, xw - 0.04 if s > 0.0 else xw + 0.005, xw - 0.005 if s > 0.0 else xw + 0.04, 0.0, lh, za, zz,
+					panel if i % 2 == 0 else panel.darkened(0.06), dark, 0.01)
+		_box(mb, fr, ROLE_WOOD, xw - 0.07 if s > 0.0 else xw + 0.005, xw - 0.005 if s > 0.0 else xw + 0.07, lh, lh + 0.06, zi, zb,
+				dark, dark.darkened(0.3), 0.01)
+	# Tapis rond tressé sous la table : anneaux de couleurs chaudes.
+	var rings := [[1.25, Color(0.55, 0.22, 0.14)], [1.0, Color(0.78, 0.6, 0.32)], [0.7, Color(0.46, 0.2, 0.16)], [0.35, Color(0.8, 0.66, 0.4)]]
+	for k in rings.size():
+		var rr: float = rings[k][0]
+		var col: Color = rings[k][1]
+		var y := 0.075 + k * 0.002
+		for a in 20:
+			var a0 := TAU * a / 20.0
+			var a1 := TAU * (a + 1) / 20.0
+			mb.add_tri(ROLE_BODY, fr.p(tc.x, y, tc.y), fr.p(tc.x + cos(a0) * rr, y, tc.y + sin(a0) * rr * 0.8),
+					fr.p(tc.x + cos(a1) * rr, y, tc.y + sin(a1) * rr * 0.8), Vector3.UP, col, col, col)
+	# Buffet contre le mur de gauche : corps, portes, plateau ; étagère à assiettes et pots.
+	var bz0 := lerpf(zi, zb, 0.25)
+	var bz1 := minf(bz0 + 1.3, zb - 0.6)
+	var bx0 := x0 + 0.06
+	var bx1 := bx0 + 0.5
+	if bz1 - bz0 > 0.7:
+		_box(mb, fr, ROLE_WOOD, bx0, bx1, 0.0, 0.85, bz0, bz1, wood.lightened(0.04), dark)
+		_box(mb, fr, ROLE_WOOD, bx0, bx1 + 0.04, 0.85, 0.9, bz0 - 0.03, bz1 + 0.03, dark, dark.darkened(0.3))
+		var zm := (bz0 + bz1) * 0.5
+		for zz in [[bz0 + 0.06, zm - 0.03], [zm + 0.03, bz1 - 0.06]]:
+			_box(mb, fr, ROLE_WOOD, bx1, bx1 + 0.015, 0.1, 0.75, zz[0], zz[1], wood.darkened(0.08), dark, 0.005)
+			_knob(mb, fr, bx1 + 0.05, 0.5, (zz[0] + zz[1]) * 0.5, 0.025)
+		# Étagère murale au-dessus, garnie.
+		_box(mb, fr, ROLE_WOOD, bx0, bx0 + 0.28, 1.45, 1.49, bz0, bz1, dark, dark.darkened(0.3))
+		var jars := [Color(0.42, 0.55, 0.38), Color(0.75, 0.42, 0.2), Color(0.85, 0.8, 0.68), Color(0.3, 0.38, 0.55), Color(0.62, 0.3, 0.25)]
+		var zc := bz0 + 0.12
+		var j := 0
+		while zc < bz1 - 0.12:
+			var hj := 0.12 + BastideRng.randf_at(m.seed, "pot", j) * 0.14
+			var rj := 0.05 + BastideRng.randf_at(m.seed, "pot_r", j) * 0.04
+			var cj: Color = jars[j % jars.size()]
+			_box(mb, fr, ROLE_BODY, bx0 + 0.14 - rj, bx0 + 0.14 + rj, 0.9, 0.9 + hj, zc - rj, zc + rj, cj, cj.darkened(0.3), 0.02)
+			if j % 2 == 0:
+				_box(mb, fr, ROLE_BODY, bx0 + 0.1, bx0 + 0.2, 1.49, 1.49 + hj * 0.8, zc - rj, zc + rj, cj.lightened(0.1), cj.darkened(0.3), 0.02)
+			else:
+				# Assiette posée de chant.
+				_box(mb, fr, ROLE_BODY, bx0 + 0.03, bx0 + 0.06, 1.49, 1.75, zc - 0.13, zc + 0.13, Color(0.92, 0.9, 0.84), Color(0.4, 0.5, 0.7), 0.01)
+			zc += rj * 2.0 + 0.1
+			j += 1
+		solid.append([bx0, bx1 + 0.05, bz0, bz1, 0.9])
+	# Lit à courtepointe dans le coin du fond, à droite si l'âtre laisse la place.
+	var lx1 := x1 - 0.06
+	var lx0 := lx1 - 1.0
+	var lz1 := zb - 0.06
+	var lz0 := lz1 - 1.9
+	if lx0 > hx + 0.9 and lz0 > zi + 0.9:
+		_box(mb, fr, ROLE_WOOD, lx0, lx1, 0.0, 0.38, lz0, lz1, wood, dark)
+		_box(mb, fr, ROLE_WOOD, lx0, lx1, 0.0, 0.85, lz1 - 0.06, lz1, dark, dark.darkened(0.3))
+		var quilt := [Color(0.62, 0.24, 0.2), Color(0.85, 0.72, 0.45), Color(0.32, 0.45, 0.35)]
+		var rows := 5
+		for i in rows:
+			var za := lerpf(lz0 + 0.02, lz1 - 0.5, float(i) / rows)
+			var zz := lerpf(lz0 + 0.02, lz1 - 0.5, float(i + 1) / rows)
+			for k in 2:
+				var xa := lerpf(lx0 + 0.02, lx1 - 0.02, k * 0.5)
+				var xb := lerpf(lx0 + 0.02, lx1 - 0.02, (k + 1) * 0.5)
+				var qc: Color = quilt[(i + k) % 3]
+				_box(mb, fr, ROLE_BODY, xa, xb, 0.38, 0.5, za, zz, qc, qc.darkened(0.25), 0.015)
+		_box(mb, fr, ROLE_BODY, lx0 + 0.12, lx1 - 0.12, 0.38, 0.55, lz1 - 0.45, lz1 - 0.1, Color(0.93, 0.9, 0.82), Color(0.7, 0.65, 0.55), 0.05)
+		solid.append([lx0, lx1, lz0, lz1, 0.5])
+	# Étagère au-dessus de l'âtre : chandelles et pichet.
+	_box(mb, fr, ROLE_PAPER, hx - 0.6, hx - 0.54, 1.17, 1.32, zb - 0.35, zb - 0.29, Color(1.0, 0.85, 0.55), Color(0.9, 0.6, 0.3), 0.01)
+	_box(mb, fr, ROLE_PAPER, hx + 0.54, hx + 0.6, 1.17, 1.28, zb - 0.35, zb - 0.29, Color(1.0, 0.85, 0.55), Color(0.9, 0.6, 0.3), 0.01)
+	_box(mb, fr, ROLE_BODY, hx - 0.12, hx + 0.08, 1.17, 1.38, zb - 0.4, zb - 0.22, Color(0.55, 0.35, 0.22), Color(0.3, 0.18, 0.1), 0.03)
 
 
 ## Herbe peinte sur la butte, au-dessus de la pièce (là où le relief ne monte pas) :

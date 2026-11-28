@@ -24,6 +24,9 @@ var _hosts := {}       # id → Node3D
 var _lights := {}      # id → PackedVector3Array (monde)
 var _pending := {}     # id → true
 var _watched := {}     # id → true (signal rebuilt branché)
+var _task := -1       # calcul d'habillage en cours (WorkerThreadPool)
+var _task_house := -1
+var _task_out := {}
 var _base := {}        # id → [repère de la maison, repère de l'habillage] à l'habillage
 var _props_mat: StandardMaterial3D
 var _paper_mat: StandardMaterial3D
@@ -32,6 +35,7 @@ var _cloth_mat: StandardMaterial3D
 
 func _ready() -> void:
 	_make_materials()
+	BastideHouseDressing.ivy_material()  # créé ici : l'habillage se calcule sur un thread
 	if site:
 		site.structure_added.connect(_mark)
 		site.structure_changed.connect(_mark)
@@ -49,7 +53,9 @@ func _mark(id: int) -> void:
 	if not _watched.has(id):
 		_watched[id] = true
 		node.rebuilt.connect(_on_rebuilt.bind(id))
-	if not node.last_anchors.is_empty():
+	# Une maison en cours de génération sera habillée à son signal rebuilt : inutile
+	# de l'habiller maintenant avec ses anciens repères.
+	if not node.last_anchors.is_empty() and not node.is_building():
 		_pending[id] = true
 
 
@@ -96,8 +102,28 @@ func light_points() -> PackedVector3Array:
 	return out
 
 
+func _exit_tree() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
+
 func _process(_delta: float) -> void:
 	visible = BastideGraphics.detail >= min_detail
+	if _task >= 0:
+		# L'habillage se calcule sur un thread (plusieurs dizaines de ms) ; on ne
+		# fait ici que poser le résultat.
+		if not WorkerThreadPool.is_task_completed(_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		var hid := _task_house
+		var node := site.node_of(hid) if site else null
+		# Maison changée entre-temps : elle est de nouveau en attente, on refera.
+		if node != null and not _pending.has(hid) and not node.live_edit and not site.is_live(hid):
+			_place(hid, node, _task_out.get("res", {}))
+		_task_out = {}
+		return
 	if not visible or _pending.is_empty() or site == null:
 		return
 	# Une maison par image : pas d'à-coup quand tout le hameau se construit.
@@ -126,10 +152,20 @@ func _process(_delta: float) -> void:
 
 
 func _dress(id: int, node: BastideStructure) -> void:
+	var anchors: Dictionary = node.last_anchors.duplicate(true)
+	var sd := node.seed
+	var out := {}
+	_task_out = out
+	_task_house = id
+	_task = WorkerThreadPool.add_task(func() -> void:
+		out["res"] = BastideHouseDressing.build(anchors, sd)
+	, false, "Bastide : habillage")
+
+
+func _place(id: int, node: BastideStructure, res: Dictionary) -> void:
 	if _hosts.has(id):
 		(_hosts[id] as Node).queue_free()
 		_hosts.erase(id)
-	var res := BastideHouseDressing.build(node.last_anchors, node.seed)
 	if res.is_empty():
 		return
 	var host := Node3D.new()

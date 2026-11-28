@@ -47,6 +47,13 @@ enum RoofChoice { STYLE, HIP, GABLE, IRIMOYA }
 		door_at = value
 		queue_rebuild()
 
+## Terrasses collées contre la maison (contours, repère du parent) : pas de marches
+## de pierre devant une porte qui donne sur l'une d'elles.
+var covered_by: Array = []:
+	set(value):
+		covered_by = value
+		queue_rebuild()
+
 ## Portes en plus : Vector2(côté du tracé, place 0..1), par ex. vers un engawa.
 var extra_doors: Array = []:
 	set(value):
@@ -318,10 +325,24 @@ func _exit_tree() -> void:
 func _drape_result(result: BastideBuildResult, drape: Dictionary) -> void:
 	super._drape_result(result, drape)
 	if result != null and not drape.is_empty():
-		add_door_steps(result, drape["field"], drape["xf"], get_effective_style())
+		add_door_steps(result, drape["field"], drape["xf"], get_effective_style(), terrace_covers())
 
 
-static func add_door_steps(result: BastideBuildResult, field: BastideHeightField, xf: Transform3D, st: BastideStyle) -> void:
+## Les terrasses collées contre la maison, dans son repère local (sans échelle).
+func terrace_covers() -> Array:
+	var to_local := Transform3D(transform.basis.orthonormalized(), position).affine_inverse()
+	var covers: Array = []
+	for poly: PackedVector3Array in covered_by:
+		var lp := PackedVector2Array()
+		for p in poly:
+			var l := to_local * p
+			lp.append(Vector2(l.x, l.z))
+		covers.append(lp)
+	return covers
+
+
+static func add_door_steps(result: BastideBuildResult, field: BastideHeightField, xf: Transform3D, st: BastideStyle,
+		covers: Array = []) -> void:
 	if result == null or result.mesh == null or field == null:
 		return
 	var lift := float(result.stats.get("terrain_lift", 0.0))
@@ -337,6 +358,13 @@ static func add_door_steps(result: BastideBuildResult, field: BastideHeightField
 	for d: Dictionary in result.anchors.get("doors", []):
 		var pos: Vector3 = d["pos"]
 		var out: Vector3 = (d["out"] as Vector3).normalized()
+		# Porte qui donne sur une terrasse : la terrasse sert de marche.
+		var front := pos + out * 0.9
+		var on_terrace := false
+		for poly: PackedVector2Array in covers:
+			on_terrace = on_terrace or Geometry2D.is_point_in_polygon(Vector2(front.x, front.z), poly)
+		if on_terrace:
+			continue
 		var side := out.cross(Vector3.UP).normalized()
 		var half := float(d["width"]) * 0.5 + 0.2
 		var ground := func(depth: float) -> float:

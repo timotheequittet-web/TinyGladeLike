@@ -151,7 +151,7 @@ func _finish(gen: int, out: Array) -> void:
 		var xf := Transform3D(building.global_transform.basis.orthonormalized(), building.global_transform.origin)
 		_lift = BastideDrape.apply(ext, field, xf, BastideDrape.Mode.RIGID, _lift - 0.01)
 		ext.stats["terrain_lift"] = _lift
-		BastideBuilding.add_door_steps(ext, field, xf, building.get_effective_style())
+		BastideBuilding.add_door_steps(ext, field, xf, building.get_effective_style(), building.terrace_covers())
 	var mi := building.get_mesh_instance()
 	if mi == null:
 		return

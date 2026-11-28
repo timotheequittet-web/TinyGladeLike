@@ -459,6 +459,31 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 	var covered := _hugging_terraces(rec)
 	if covered != b.covered_by:
 		b.covered_by = covered
+	# Terrasse devant la porte principale : la porte se centre sur elle.
+	var aligned := Vector2(-1, -1)
+	if main != Vector3.INF:
+		for tp: PackedVector3Array in covered:
+			if not _near_poly(main, tp, 0.9):
+				continue
+			var best := -1
+			var best_d := INF
+			var q := Vector2(main.x, main.z)
+			for i in hp.size():
+				var a := Vector2(hp[i].x, hp[i].z)
+				var bb := Vector2(hp[(i + 1) % hp.size()].x, hp[(i + 1) % hp.size()].z)
+				var d := q.distance_to(Geometry2D.get_closest_point_to_segment(q, a, bb))
+				if d < best_d:
+					best_d = d
+					best = i
+			var a2 := Vector2(hp[best].x, hp[best].z)
+			var b2 := Vector2(hp[(best + 1) % hp.size()].x, hp[(best + 1) % hp.size()].z)
+			var c := BastideStroke.centroid(tp)
+			var len2 := (b2 - a2).length_squared()
+			if len2 > 1e-4:
+				aligned = Vector2(best, snappedf(clampf((Vector2(c.x, c.z) - a2).dot(b2 - a2) / len2, 0.0, 1.0), 0.01))
+			break
+	if aligned != b.door_aligned:
+		b.door_aligned = aligned
 
 
 ## Un engawa posé, bougé ou retiré : les maisons voisines ouvrent (ou referment) une porte.

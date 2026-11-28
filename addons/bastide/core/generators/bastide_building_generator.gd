@@ -232,6 +232,8 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 		centers.append(margin + usable * (k + 0.5) / count if usable > 0.0 else f.length * 0.5)
 	# Chaque porte prend la travée la plus proche de sa place (le milieu par défaut).
 	var door_ks := {}  # k -> true si c'est la porte principale
+	var door_c := {}   # k -> centre exact de la porte (place choisie, terrasse en face)
+	var dw0 := bs.door_width
 	for di in doors.size():
 		var want: float = doors[di] if doors[di] >= 0.0 else f.length * 0.5
 		var bk := -1
@@ -245,6 +247,10 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 				bk = k
 		if bk >= 0:
 			door_ks[bk] = main and di == 0
+			if doors[di] >= 0.0:
+				# Place exacte (alignée sur la terrasse ou là où on l'a posée) : la
+				# porte n'est pas ramenée au milieu d'une travée.
+				door_c[bk] = clampf(want, minf(margin, 0.3) + dw0 * 0.5, f.length - minf(margin, 0.3) - dw0 * 0.5)
 
 	# Volets : il faut la place de les ouvrir des deux côtés.
 	var spacing := usable / count if count > 0 else 0.0
@@ -255,6 +261,7 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 		for k in count:
 			var c := centers[k]
 			if fl == 0 and door_ks.has(k):
+				c = door_c.get(k, c)
 				var dw := bs.door_width
 				var r := dw * 0.5 if bs.arched_door else 0.0
 				# La porte et son arc restent sous le bandeau de l'étage.
@@ -264,6 +271,13 @@ static func _place_openings(f: BastideBuildingLayout.Facade, layout: BastideBuil
 					"y0": layout.base_y, "y1": layout.base_y + dh, "arch": r, "floor": 0,
 					"shutters": false, "flowers": false, "main": door_ks[k]})
 				continue
+			if fl == 0:
+				# Pas de fenêtre qui chevauche une porte déplacée.
+				var hit := false
+				for dk: int in door_c:
+					hit = hit or absf(float(door_c[dk]) - c) < (dw0 + ww) * 0.5 + 0.12
+				if hit:
+					continue
 			var y0 := y_floor + bs.sill_height
 			var y1 := y0 + bs.window_height
 			if y1 > layout.eave_y - 0.3 or y0 < layout.base_y + bs.plinth_height + 0.1:

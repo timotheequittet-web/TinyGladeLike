@@ -62,6 +62,19 @@ func _run() -> void:
 	check(_doors(house).size() == 1, "une seule porte (%d)" % _doors(house).size())
 	var eg: PackedVector3Array = site.get_record(engawa)["points"]
 	var ec := BastideStroke.centroid(eg)
+	var dpos: Vector3 = house.transform * (_doors(house)[0]["pos"] as Vector3)
+	var dout: Vector3 = house.transform.basis * (_doors(house)[0]["out"] as Vector3)
+	var lateral := Vector3(ec.x - dpos.x, 0, ec.z - dpos.z)
+	lateral -= dout * lateral.dot(dout)
+	check(lateral.length() < 0.3, "la porte est centrée sur l'engawa (%.2f m)" % lateral.length())
+	# Entre le seuil et les planches, le promeneur a un sol sous les pieds.
+	await physics_frame
+	await physics_frame
+	var probe := dpos + dout * 0.35
+	var q := PhysicsRayQueryParameters3D.create(probe + Vector3(0, 3, 0), probe + Vector3(0, -3, 0))
+	var hit := house.get_world_3d().direct_space_state.intersect_ray(q)
+	var floor_y: float = house.last_stats.get("terrain_lift", 0.0) + house.global_position.y
+	check(not hit.is_empty() and (hit["position"] as Vector3).y > floor_y - 0.25, "pas de trou entre la porte et l'engawa (%s)" % ["rien" if hit.is_empty() else "%.2f m" % (hit["position"] as Vector3).y])
 	cam.call("glide_to", ec, 16.0, 0.0)
 	await _wait(3.0)
 	await _shot("engawa_entree")

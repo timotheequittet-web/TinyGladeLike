@@ -200,7 +200,7 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 		BastideGardenMesher.slab(mb, mid + nrm * (foot + 0.32), 0.3, 0.06, atan2(sdir.z, sdir.x), fk, stone, 7, 1.6)
 		if with_collision:
 			result.add_box(_oriented(mid + nrm * (foot * 0.5), sdir, nrm, sw * 0.5, foot * 0.5, 0.0, h * 0.5))
-		if gs.terrace_railing:
+		if gs.terrace_railing and not on_water(rect, ctx):
 			_railing(mb, result, rect, at, l0, l3, hside, esid, sw, h, gs, seed, with_collision)
 
 	if with_collision:
@@ -263,6 +263,33 @@ static func _geta(mb: BastideMeshBuilder, p: Vector3, fwd: Vector3, side: Vector
 
 ## Garde-corps : poteaux réguliers, lisse haute (kasagi) et lisse basse, ouvert au
 ## droit des marches ; boules de bronze sur les poteaux d'angle et de passage.
+## Vrai si la terrasse avance sur un étang (plus d'un quart sur l'eau) : c'est un
+## petit quai, sans garde-corps (l'étang ne lui ajoute pas de ponton).
+static func on_water(rect: PackedVector3Array, ctx: BastideGardenContext) -> bool:
+	if ctx == null or ctx.ponds.is_empty():
+		return false
+	var fp := PackedVector2Array()
+	for p in rect:
+		fp.append(Vector2(p.x, p.z))
+	var area := absf(_area2(fp))
+	if area < 0.01:
+		return false
+	for e: Dictionary in ctx.ponds:
+		var wet := 0.0
+		for piece: PackedVector2Array in Geometry2D.intersect_polygons(fp, e["footprint"]):
+			wet += absf(_area2(piece))
+		if wet > area * 0.25:
+			return true
+	return false
+
+
+static func _area2(poly: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in poly.size():
+		s += poly[i].cross(poly[(i + 1) % poly.size()])
+	return s * 0.5
+
+
 static func _railing(mb: BastideMeshBuilder, result: BastideBuildResult, rect: PackedVector3Array, at: Callable,
 		l0: float, l3: float, hside: int, esid: int, sw: float, h: float, gs: BastideGardenStyle, seed: int,
 		with_collision: bool) -> void:

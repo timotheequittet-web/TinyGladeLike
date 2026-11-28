@@ -47,6 +47,13 @@ enum RoofChoice { STYLE, HIP, GABLE, IRIMOYA }
 		door_at = value
 		queue_rebuild()
 
+## Porte principale recentrée sur la terrasse qui est devant : Vector2(côté, place) ;
+## (-1, -1) : aucune.
+var door_aligned := Vector2(-1, -1):
+	set(value):
+		door_aligned = value
+		queue_rebuild()
+
 ## Terrasses collées contre la maison (contours, repère du parent) : pas de marches
 ## de pierre devant une porte qui donne sur l'une d'elles.
 var covered_by: Array = []:
@@ -168,6 +175,9 @@ func build_spec() -> BastideBuildingSpec:
 			roof_type = BastideRoofStyle.RoofType.IRIMOYA
 	var spec := BastideBuildingSpec.from_points(pts, seed, floors, roof_type, door_facade)
 	spec.door_at = door_at
+	if door_aligned.x >= 0.0:
+		spec.door_facade = int(door_aligned.x)
+		spec.door_at = door_aligned.y
 	spec.extra_doors = extra_doors.duplicate()
 	if is_burrow():
 		spec.ground = _burrow_ground(spec.footprint)
@@ -364,6 +374,16 @@ static func add_door_steps(result: BastideBuildResult, field: BastideHeightField
 		for poly: PackedVector2Array in covers:
 			on_terrace = on_terrace or Geometry2D.is_point_in_polygon(Vector2(front.x, front.z), poly)
 		if on_terrace:
+			# Pas de marches, mais un seuil invisible jusqu'aux planches : on ne tombe
+			# pas entre la porte et la terrasse en promenade.
+			var bside := out.cross(Vector3.UP).normalized()
+			var bhalf := float(d["width"]) * 0.5 + 0.2
+			var bridge: Array = []
+			for y in [top - 0.35, top]:
+				for p: Vector3 in [pos - bside * bhalf + out * -0.3, pos + bside * bhalf + out * -0.3,
+						pos + bside * bhalf + out * 1.0, pos - bside * bhalf + out * 1.0]:
+					bridge.append(Vector3(p.x, y, p.z))
+			result.add_box(bridge)
 			continue
 		var side := out.cross(Vector3.UP).normalized()
 		var half := float(d["width"]) * 0.5 + 0.2

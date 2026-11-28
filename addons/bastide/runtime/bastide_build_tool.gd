@@ -1453,7 +1453,7 @@ func _door_handle_pos(id: int) -> Variant:
 	var rec: Dictionary = site.get_record(id)
 	var pts: PackedVector3Array = rec["points"]
 	var side := int(rec.get("door", -1))
-	if side >= 0 and side < pts.size():
+	if side >= 0 and side < pts.size() and (node as BastideBuilding).door_aligned.x < 0.0:
 		var at := float(rec.get("door_at", -1.0))
 		return pts[side].lerp(pts[(side + 1) % pts.size()], at if at >= 0.0 else 0.5)
 	for d: Dictionary in node.last_anchors.get("doors", []):

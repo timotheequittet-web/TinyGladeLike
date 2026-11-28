@@ -58,6 +58,8 @@ func _init() -> void:
 	_test_wall_gate_cases()
 	_test_terrace_rect()
 	_test_terrace_engawa_snap()
+	_test_terrace_bridge()
+	_test_house_push_out()
 	_test_terrace_build()
 	_test_terrace_neighbours()
 	_test_kit_trees()
@@ -1093,6 +1095,54 @@ func _test_terrace_engawa_snap() -> void:
 	var far := BastideStroke.ensure_direct(PackedVector3Array([Vector3(20, 0, 20), Vector3(24, 0, 20), Vector3(24, 0, 23), Vector3(20, 0, 23)]))
 	var fres := BastideTerraceRules.snap_to_house(far, ctx)
 	check(not fres["engawa"] and fres["points"] == far, "loin des maisons, la terrasse reste où on l'a tirée")
+
+
+func _test_terrace_bridge() -> void:
+	print("Terrasses : une galerie relie deux maisons face à face")
+	var a := _garden_house()  # x 0..10, z 0..6
+	var b := _garden_house(PackedVector3Array([Vector3(14, 0, 0), Vector3(24, 0, 0), Vector3(24, 0, 6), Vector3(14, 0, 6)]))
+	var ctx := BastideGardenContext.from_entries([a, b])
+	# Tirée depuis la maison A jusqu'à un peu avant la maison B (3,5 m sur 4).
+	var drawn := BastideStroke.ensure_direct(PackedVector3Array([Vector3(10.3, 0, 1.5), Vector3(13.5, 0, 1.5), Vector3(13.5, 0, 4.5), Vector3(10.3, 0, 4.5)]))
+	var res := BastideTerraceRules.snap_to_house(drawn, ctx)
+	var pts: PackedVector3Array = res["points"]
+	check(res.get("bridge", false), "elle devient une galerie entre les deux maisons")
+	var minx := INF
+	var maxx := -INF
+	for p in pts:
+		minx = minf(minx, p.x)
+		maxx = maxf(maxx, p.x)
+	var g := BastideTerraceRules.HOUSE_GAP
+	check(absf(minx - (10.0 + g)) < 0.01 and absf(maxx - (14.0 - g)) < 0.01, "elle touche les deux façades (%.2f → %.2f)" % [minx, maxx])
+	var rect := BastideTerraceRules.fit_rect(pts)
+	var hs := BastideTerraceRules.house_side(rect, ctx)
+	var bs := BastideTerraceRules.bridge_side(rect, ctx, hs)
+	check(hs >= 0 and bs == (hs + 2) % 4, "les deux côtés contre une maison sont reconnus (%d, %d)" % [hs, bs])
+	var es := BastideTerraceRules.entry_side(rect, ctx, hs)
+	check(es != hs and es != bs, "on y monte par un bout, pas contre un mur (côté %d)" % es)
+	var st: BastideStyle = load(JAPANESE_PATH)
+	var r := BastideTerraceMesher.build(pts, 3, st, ctx, true)
+	check(r.mesh != null and r.stats.get("bridge", false), "le maillage de la galerie se construit")
+	# Arrêtée loin de la maison B : un simple engawa sur A.
+	var short := BastideStroke.ensure_direct(PackedVector3Array([Vector3(10.3, 0, 1.5), Vector3(11.8, 0, 1.5), Vector3(11.8, 0, 4.5), Vector3(10.3, 0, 4.5)]))
+	var sres := BastideTerraceRules.snap_to_house(short, ctx)
+	check(sres["engawa"] and not sres.get("bridge", false), "arrêtée avant, c'est un engawa ordinaire")
+
+
+func _test_house_push_out() -> void:
+	print("Maisons : on les colle sans qu'elles se mordent")
+	var R := BastideOrientationRules
+	var a := PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 6), Vector2(0, 6)])
+	# Mord de 0,8 m dans la façade x = 10.
+	var b := PackedVector2Array([Vector2(9.2, 1), Vector2(15, 1), Vector2(15, 5), Vector2(9.2, 5)])
+	var push := R.push_out(b, [a])
+	check(push.distance_to(Vector2(0.8, 0)) < 0.01, "sortie par le plus court chemin, contre la façade (%s)" % push)
+	check(R.push_out(PackedVector2Array([Vector2(11, 1), Vector2(15, 1), Vector2(15, 5), Vector2(11, 5)]), [a]) == Vector2.ZERO,
+			"rien à faire quand elle ne touche rien")
+	# Laissée à 0,8 m : l'aimant la colle contre la façade.
+	var gap := PackedVector2Array([Vector2(10.8, 1), Vector2(15, 1), Vector2(15, 5), Vector2(10.8, 5)])
+	var m := R.slide_magnet(gap, [a], R.HOUSE_MAGNET)
+	check(absf(m.x + 0.8) < 0.01, "un jour de 0,8 m se referme (%s)" % m)
 
 
 func _test_terrace_build() -> void:

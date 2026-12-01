@@ -24,6 +24,9 @@ extends Camera3D
 @export var yaw_degrees := 0.0
 ## Rayon autour de l'origine dans lequel le point visé reste.
 @export var bounds_radius := 80.0
+## Zones ajoutées quand le monde s'étend (x, z, rayon) : le point visé reste dans
+## l'union du disque de départ et de ces disques (voir BastideFrontier).
+var extra_bounds: Array[Vector3] = []
 ## Réactivité de l'amortissement (plus grand = plus vif).
 @export var smoothing := 7.0
 @export var rotate_speed := 0.0045
@@ -41,9 +44,9 @@ var _orbiting := false
 
 ## Promenade à hauteur d'homme.
 signal walking_changed(on: bool)
-@export var eye_height := 1.65
-@export var walk_speed := 3.2
-@export var run_speed := 7.0
+@export var eye_height := 1.5
+@export var walk_speed := 3.0
+@export var run_speed := 6.5
 @export var walk_fov := 68.0
 var walking := false
 var _walk_pos := Vector3.ZERO
@@ -124,6 +127,26 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## Zoom vers le point du sol sous la souris : ce qu'on regarde reste sous le curseur.
+## Ramène un point (x, z) dans la zone permise, agrandie de `grow` mètres : le
+## disque de départ et ceux ajoutés quand le monde s'étend. Inchangé s'il y est déjà.
+func clamp_to_bounds(p: Vector2, grow := 0.0) -> Vector2:
+	var best := p.normalized() * (bounds_radius + grow) if p.length() > bounds_radius + grow else p
+	if best == p:
+		return p
+	var best_d := p.distance_to(best)
+	for b in extra_bounds:
+		var c := Vector2(b.x, b.y)
+		var r := b.z + grow
+		var d := p.distance_to(c)
+		if d <= r:
+			return p
+		var q := c + (p - c) / d * r
+		if d - r < best_d:
+			best_d = d - r
+			best = q
+	return best
+
+
 func _zoom(factor: float, screen_pos: Vector2) -> void:
 	var new_dist := clampf(_goal_distance * factor, min_distance, max_distance)
 	var real := new_dist / _goal_distance
@@ -155,10 +178,8 @@ func _process(delta: float) -> void:
 			_pan(move.normalized() * pan_speed * _goal_distance * delta)
 		if Input.is_physical_key_pressed(KEY_Q): _goal_yaw += 1.4 * delta
 		if Input.is_physical_key_pressed(KEY_E): _goal_yaw -= 1.4 * delta
-	var flat := Vector2(_goal_target.x, _goal_target.z)
-	if flat.length() > bounds_radius:
-		flat = flat.normalized() * bounds_radius
-		_goal_target = Vector3(flat.x, _goal_target.y, flat.y)
+	var flat := clamp_to_bounds(Vector2(_goal_target.x, _goal_target.z))
+	_goal_target = Vector3(flat.x, _goal_target.y, flat.y)
 
 	# Sur le relief, le point visé reste posé sur le sol.
 	var field := BastideTerrain.field_for(self)
@@ -303,12 +324,20 @@ func _walk(delta: float) -> void:
 	var motion := _walk_vel * delta
 	var sub := maxi(1, ceili(motion.length() / 0.15))
 	for i in sub:
+		var before := _walk_pos
 		_walk_pos += _slide(_walk_pos, motion / sub)
 		var flat := Vector2(_walk_pos.x, _walk_pos.z)
-		if flat.length() > bounds_radius + 30.0:
-			flat = flat.normalized() * (bounds_radius + 30.0)
-			_walk_pos = Vector3(flat.x, _walk_pos.y, flat.y)
-		_foot_y = _floor_at(_walk_pos)
+		var held := clamp_to_bounds(flat, 30.0)
+		if held != flat:
+			_walk_pos = Vector3(held.x, _walk_pos.y, held.y)
+		var y := _floor_at(_walk_pos)
+		# Pas de chute dans une trémie d'escalier ni du haut d'un mur : un vide de
+		# plus de 70 cm arrête le pas comme un garde-corps.
+		if y < _foot_y - MAX_DROP:
+			_walk_pos = before
+			_walk_vel *= 0.5
+			break
+		_foot_y = y
 	# Le regard suit en douceur, sans jamais traîner de plus de 25 cm.
 	_eye_y = lerpf(_eye_y, _foot_y, 1.0 - exp(-12.0 * delta))
 	_eye_y = clampf(_eye_y, _foot_y - 0.25, _foot_y + 0.25)
@@ -360,6 +389,9 @@ func _slide(from: Vector3, step: Vector3) -> Vector3:
 		# On garde la part du pas qui longe l'obstacle.
 		out = out - normal * out.dot(normal)
 	return out
+
+
+const MAX_DROP := 0.7
 
 
 ## Hauteur du sol sous le promeneur : on monte une marche (40 cm) mais pas un toit.

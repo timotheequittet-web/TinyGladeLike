@@ -39,8 +39,21 @@ var _toast: Label
 var _ui_visible := true
 
 
+## Le hameau de départ est dessiné un tiers plus grand que ses coordonnées
+## d'origine : pièces plus vastes, escaliers qui prennent moins de place.
+const VILLAGE_SCALE := 1.3
+
+
 ## Hameau de départ (coordonnées du chantier = monde).
 func _starting_village() -> Array:
+	var out := _village_plan()
+	for rec: Dictionary in out:
+		rec["points"] = (rec["points"] as Array).map(func(p: Array) -> Array:
+			return [p[0] * VILLAGE_SCALE, p[1], p[2] * VILLAGE_SCALE])
+	return out
+
+
+func _village_plan() -> Array:
 	var j := JAPANESE.resource_path
 	return [
 		{"kind": "house", "seed": 12, "floors": 2, "style": j, "door": 2,
@@ -96,6 +109,7 @@ func _starting_village() -> Array:
 
 func _ready() -> void:
 	_build_ui()
+	_frontier()
 	tool.style = JAPANESE
 	site.garden_style = JAPANESE
 	tool.hint_changed.connect(func(t: String) -> void:
@@ -123,7 +137,7 @@ func _ready() -> void:
 	_undo_btn.disabled = true
 	_redo_btn.disabled = true
 	# Arrivée en douceur : la caméra descend vers le hameau pendant qu'il sort de terre.
-	camera.glide_to(Vector3(-1, 0, -1), 30.0, 14.0, 0.9)
+	camera.glide_to(Vector3(-1, 0, -1), 36.0, 14.0, 0.9)
 	# Le hameau sort de terre, une maison après l'autre.
 	get_tree().create_timer(0.6).timeout.connect(func() -> void:
 		var data := _starting_village()
@@ -157,6 +171,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_save()
 		elif (k.ctrl_pressed or k.meta_pressed) and (k.keycode == KEY_O or k.keycode == KEY_L):
 			_load()
+
+
+## Le monde s'étend quand on construit au bord (voir BastideFrontier).
+func _frontier() -> void:
+	var fr := BastideFrontier.new()
+	fr.name = "Frontiere"
+	fr.site = site
+	fr.camera = camera
+	add_child(fr)
+	var decor := get_node_or_null("Decor")
+	fr.extended.connect(func(center: Vector2, radius: float) -> void:
+		if decor and decor.has_method("open_clearing"):
+			decor.open_clearing(center, radius, fr)
+		var where := BastideFrontier.cardinal(center)
+		_toast_msg("De nouvelles terres s'ouvrent %s%s" % ["à l'" if where in ["est", "ouest"] else "au ", where]))
 
 
 # --- Sauvegarde -----------------------------------------------------------------
@@ -321,6 +350,7 @@ func _build_ui() -> void:
 	_mode_buttons[BastideBuildTool.Mode.POND] = _button(hb, "Étang  J", func() -> void: tool.mode = BastideBuildTool.Mode.POND, true)
 	_mode_buttons[BastideBuildTool.Mode.FARM] = _button(hb, "Champ  H", func() -> void: tool.mode = BastideBuildTool.Mode.FARM, true)
 	_mode_buttons[BastideBuildTool.Mode.HILL] = _button(hb, "Colline  K", func() -> void: tool.mode = BastideBuildTool.Mode.HILL, true)
+	_mode_buttons[BastideBuildTool.Mode.PLATEAU] = _button(hb, "Palier  L", func() -> void: tool.mode = BastideBuildTool.Mode.PLATEAU, true)
 	_sep(hb)
 	_undo_btn = _button(hb, "Annuler", tool.undo)
 	_redo_btn = _button(hb, "Rétablir", tool.redo)

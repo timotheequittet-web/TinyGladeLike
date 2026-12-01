@@ -46,6 +46,17 @@ const GROUP := &"bastide_terrain"
 	set(v):
 		tilt_dir = v
 		_queue()
+## Clairières ajoutées en jeu quand on construit au bord du monde (x, z, rayon) :
+## les collines s'y retirent en douceur (voir BastideFrontier).
+@export var clearings: Array[Vector3] = []:
+	set(v):
+		clearings = v
+		_queue()
+## Largeur du fondu entre une clairière ajoutée et les collines (m).
+@export var clearing_blend := 55.0:
+	set(v):
+		clearing_blend = v
+		_queue()
 @export_group("Collines")
 @export var hill_height := 16.0:
 	set(v):
@@ -110,6 +121,14 @@ var _holes := PackedByteArray()
 ## Relief d'origine + collines seules (sans buttes ni entailles) : ce sur quoi un
 ## terrier se creuse.
 var hills_field: BastideHeightField
+## Relief d'origine + collines + paliers (sans champs, étangs ni buttes) : le sol sur
+## lequel champs, étangs et terriers se calent.
+var relief_field: BastideHeightField
+
+
+## Le sol « naturel » (relief_field), ou le relief d'origine avant le premier calcul.
+func natural_field() -> BastideHeightField:
+	return relief_field if relief_field else base_field
 var _chunks := {}  # Vector2i -> MeshInstance3D
 
 var _body: StaticBody3D
@@ -194,7 +213,7 @@ func has_carve(key: int) -> bool:
 static func _same_carve(a: Dictionary, b: Dictionary) -> bool:
 	if a.get("type", "pond") != b.get("type", "pond"):
 		return false
-	if a.get("type", "pond") in ["floor", "mound", "hill"]:
+	if a.get("type", "pond") in ["floor", "mound", "hill", "plateau"]:
 		return a["i0"] == b["i0"] and a["j0"] == b["j0"] and a["w"] == b["w"] and a["heights"] == b["heights"] \
 				and a.get("cut", PackedFloat32Array()) == b.get("cut", PackedFloat32Array()) \
 				and a.get("holes", PackedByteArray()) == b.get("holes", PackedByteArray())
@@ -217,14 +236,25 @@ func _carved(base: BastideHeightField) -> BastideHeightField:
 	_paint = PackedColorArray()
 	_paint.resize(f.width * f.depth)
 	_paint.fill(Color(0, 0, 0, 1))
-	# Les champs d'abord (sol abaissé sous la terre cultivée), puis les étangs.
-	for c: Dictionary in _carves.values():
-		if c.get("type", "pond") == "floor":
-			_apply_floor(f, c)
 	# Collines tracées à la main : le sol monte.
 	for c: Dictionary in _carves.values():
 		if c.get("type", "pond") == "hill":
 			_apply_floor(f, c, true)
+	# Paliers : le sol devient plat à leur hauteur ; les plus hauts par-dessus.
+	var plateaus: Array = []
+	for c: Dictionary in _carves.values():
+		if c.get("type", "pond") == "plateau":
+			plateaus.append(c)
+	plateaus.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["level"]) < float(b["level"]))
+	for c: Dictionary in plateaus:
+		_apply_set(f, c)
+	# Le relief « naturel » (collines et paliers) : champs et étangs s'y calent.
+	relief_field = BastideHeightField.flat(base.origin, base.cell, base.width, base.depth)
+	relief_field.heights = f.heights.duplicate()
+	# Les champs (sol abaissé sous la terre cultivée), puis plus bas les étangs.
+	for c: Dictionary in _carves.values():
+		if c.get("type", "pond") == "floor":
+			_apply_floor(f, c)
 	hills_field = BastideHeightField.flat(base.origin, base.cell, base.width, base.depth)
 	hills_field.heights = f.heights.duplicate()
 	# Buttes des maisons-terriers : le sol monte (jamais ne descend)…
@@ -246,9 +276,9 @@ func _carved(base: BastideHeightField) -> BastideHeightField:
 					if hb[jj * int(c["w"]) + ii] != 0 and i >= 0 and j >= 0 and i < f.width and j < f.depth:
 						_holes[j * f.width + i] = 1
 	for c: Dictionary in _carves.values():
-		if c.get("type", "pond") in ["floor", "mound", "hill"]:
+		if c.get("type", "pond") in ["floor", "mound", "hill", "plateau"]:
 			continue
-		BastidePondShape.apply(f, base, _paint, c)
+		BastidePondShape.apply(f, relief_field, _paint, c)
 		f.waters.append({"poly": c["poly"], "level": c["level"], "rect": BastidePondShape.rect_of(c["poly"])})
 	return f
 
@@ -271,6 +301,23 @@ static func _apply_floor(f: BastideHeightField, c: Dictionary, raise := false) -
 				continue
 			var k := j * f.width + i
 			f.heights[k] = maxf(f.heights[k], h) if raise else minf(f.heights[k], h)
+
+
+## Palier : chaque sommet donné prend exactement cette hauteur (NAN : intact).
+static func _apply_set(f: BastideHeightField, c: Dictionary) -> void:
+	var hs: PackedFloat32Array = c["heights"]
+	var i0: int = c["i0"]
+	var j0: int = c["j0"]
+	var w: int = c["w"]
+	for jj in int(c["d"]):
+		var j := j0 + jj
+		if j < 0 or j >= f.depth:
+			continue
+		for ii in w:
+			var i := i0 + ii
+			var h := hs[jj * w + ii]
+			if not is_nan(h) and i >= 0 and i < f.width:
+				f.heights[j * f.width + i] = h
 
 
 func _apply_carves() -> void:
@@ -296,15 +343,22 @@ func _apply_carves() -> void:
 ## Les structures posées sur la zone creusée se reposent sur le nouveau sol (sauf
 ## les étangs : ils se calent sur le sol d'origine).
 func _rebuild_near(n: Node, r: Rect2) -> void:
-	if n is BastideStructure and not n is BastidePond and not n is BastideFarm and not n is BastideHill:
+	if n is BastideStructure and not n is BastideHill:
 		var s := n as BastideStructure
 		var mi := s.get_mesh_instance()
 		var hit := false
 		if mi and mi.mesh:
 			var box := mi.global_transform * mi.get_aabb()
 			hit = Rect2(box.position.x, box.position.z, box.size.x, box.size.z).grow(0.5).intersects(r)
-		elif s.last_stats.is_empty():
-			hit = false
+		elif not s.last_stats.is_empty():
+			# Sans maillage propre (jardin, massifs : rien que des plantes instanciées) :
+			# l'emprise de leurs instances.
+			for c in s.get_children(true):
+				if c is GeometryInstance3D and (c as GeometryInstance3D).visible:
+					var b := (c as GeometryInstance3D).global_transform * (c as GeometryInstance3D).get_aabb()
+					if Rect2(b.position.x, b.position.z, b.size.x, b.size.z).grow(0.5).intersects(r):
+						hit = true
+						break
 		if hit:
 			s.queue_rebuild()
 	for c in n.get_children():
@@ -322,6 +376,14 @@ static func _rebuild_structures(n: Node) -> void:
 func generate() -> BastideHeightField:
 	var n := int(ceil(size / cell)) + 1
 	var f := BastideHeightField.flat(Vector2(-size, -size) * 0.5, cell, n, n)
+	_fill(f, 0, 0, n - 1, n - 1)
+	for z4 in flat_zones:
+		_flatten(f, z4)
+	return f
+
+
+## Calcule le relief d'origine sur les cases [i0..i1] × [j0..j1] de `f`.
+func _fill(f: BastideHeightField, i0: int, j0: int, i1: int, j1: int) -> void:
 	var hills := FastNoiseLite.new()
 	hills.seed = seed
 	hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -333,21 +395,58 @@ func generate() -> BastideHeightField:
 	bumps.frequency = 0.045
 	bumps.fractal_octaves = 2
 	var td := tilt_dir.normalized() if tilt_dir.length() > 0.01 else Vector2.ZERO
-	for iz in n:
-		for ix in n:
+	for iz in range(j0, j1 + 1):
+		for ix in range(i0, i1 + 1):
 			var x := f.origin.x + ix * cell
 			var z := f.origin.y + iz * cell
 			var r := Vector2(x, z).length()
 			# Dans la clairière : bosses douces et une légère pente.
 			var h := bumps.get_noise_2d(x, z) * clearing_relief
 			h += clampf(Vector2(x, z).dot(td) / maxf(clearing_radius, 1.0), -1.5, 1.5) * tilt
-			# Au-delà : les collines montent, de plus en plus hautes.
+			# Au-delà : les collines montent, de plus en plus hautes (sauf dans les
+			# clairières ouvertes en jeu).
 			var k := smoothstep(clearing_radius, hill_full, r)
+			for c in clearings:
+				if k <= 0.0:
+					break
+				k = minf(k, smoothstep(c.z, c.z + clearing_blend, Vector2(x - c.x, z - c.y).length()))
 			h += k * (hills.get_noise_2d(x, z) * 0.5 + 0.55) * hill_height * (0.6 + 0.4 * k)
 			f.set_at(ix, iz, h)
+
+
+## Ouvre une clairière en jeu : les collines se retirent autour de `center` (monde),
+## seuls les morceaux du sol qui changent sont refaits, les structures voisines se
+## reposent. Renvoie la zone modifiée (vide si rien n'a bougé).
+func add_clearing(center: Vector2, radius: float) -> Rect2:
+	clearings.append(Vector3(center.x, center.y, radius))
+	if base_field == null:
+		return Rect2()
+	var f := base_field
+	var reach := radius + clearing_blend
+	var i0 := clampi(int((center.x - reach - f.origin.x) / f.cell), 0, f.width - 1)
+	var i1 := clampi(int((center.x + reach - f.origin.x) / f.cell) + 1, 0, f.width - 1)
+	var j0 := clampi(int((center.y - reach - f.origin.y) / f.cell), 0, f.depth - 1)
+	var j1 := clampi(int((center.y + reach - f.origin.y) / f.cell) + 1, 0, f.depth - 1)
+	var before := f.heights.duplicate()
+	_fill(f, i0, j0, i1, j1)
+	var box := Rect2(center - Vector2.ONE * reach, Vector2.ONE * reach * 2.0)
 	for z4 in flat_zones:
-		_flatten(f, z4)
-	return f
+		if box.grow(z4.z + z4.w).has_point(Vector2(z4.x, z4.y)):
+			_flatten(f, z4)
+	# Zone réellement changée (au centimètre) : rien d'autre n'est refait.
+	var lo := Vector2i(f.width, f.depth)
+	var hi := Vector2i(-1, -1)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var k := j * f.width + i
+			if absf(f.heights[k] - before[k]) > 0.01:
+				lo = Vector2i(mini(lo.x, i), mini(lo.y, j))
+				hi = Vector2i(maxi(hi.x, i), maxi(hi.y, j))
+	if hi.x < 0:
+		return Rect2()
+	var r := Rect2(f.origin + Vector2(lo) * f.cell, Vector2(hi - lo + Vector2i.ONE) * f.cell).grow(f.cell)
+	_mark_dirty(r)
+	return r
 
 
 static func _flatten(f: BastideHeightField, z4: Vector4) -> void:

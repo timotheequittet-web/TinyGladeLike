@@ -10,6 +10,7 @@ var hours := [15.0]
 var only := []   # numéros des vues à capturer (vide : toutes)
 var inside := false   # « dedans » : captures de l'intérieur du premier terrier
 var hill := false   # « colline » : une colline derrière le hameau
+var over := false   # « colline-dedans » : la colline recouvre le premier terrier, puis on entre
 var scene: Node
 var cam: Camera3D
 var site: BastideBuildSite
@@ -55,6 +56,10 @@ func _init() -> void:
 			inside = true
 		elif args[2] == "colline":
 			hill = true
+		elif args[2] == "colline-dedans":
+			hill = true
+			inside = true
+			over = true
 		else:
 			for v in args[2].split(","):
 				only.append(int(v))
@@ -84,7 +89,10 @@ func _run() -> void:
 	site.clear(false)
 	site.garden_style = load(TERRIER)
 	var data := village()
-	if hill:
+	if over:
+		data.push_front({"kind": "hill", "seed": 3, "style": TERRIER, "closed": true,
+			"points": [[-17, 0, -15], [3, 0, -16], [4, 0, 1], [-18, 0, 2]]})
+	elif hill:
 		# Une longue colline derrière le hameau, tracée comme en jeu : les terriers s'y creusent.
 		data.push_front({"kind": "hill", "seed": 3, "style": TERRIER, "closed": true,
 			"points": [[-26, 0, -30], [22, 0, -32], [24, 0, -9], [10, 0, -7.5], [-2, 0, -8.5], [-14, 0, -6.5], [-27, 0, -10]]})
@@ -195,14 +203,17 @@ func _inside() -> void:
 	var o: Vector3 = d["out"]
 	var xf := b.global_transform
 	var lift: float = b.last_stats.get("terrain_lift", 0.0)
-	var door := xf * (p + Vector3(0, lift, 0))
-	var outw := -(xf.basis * o).normalized()
+	var door := p + Vector3(0, lift, 0)   # describe() donne déjà le monde
+	var outw := -o
 	var c2 := BastidePolygon.centroid(il.inner)
 	var center := xf * Vector3(c2.x, p.y + lift + 1.2, c2.y)
 	var deep := (center - door)
 	deep.y = 0.0
 	deep = deep.normalized()
+	var ow := o
 	var shots := [
+		[door + ow * 9.0 + Vector3(0, 6.0, 0), door + Vector3(0, 1.0, 0), "dehors_haut"],
+		[door - ow * 12.0 + Vector3(0, 14.0, 0), door + Vector3(0, 1.0, 0), "dehors_dessus"],
 		[door + outw * 4.5 + Vector3(0, 1.5, 0), door + Vector3(0, 1.0, 0), "dedans_porte"],
 		[door - outw * 0.5 + Vector3(0, 1.55, 0), center + deep * 3.0 + Vector3(0, -0.4, 0), "dedans_fond"],
 		[center + deep * 1.4 + Vector3(0, 0.35, 0), door + Vector3(0, 1.0, 0), "dedans_entree"],

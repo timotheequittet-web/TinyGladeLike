@@ -96,6 +96,7 @@ func _starting_village() -> Array:
 
 func _ready() -> void:
 	_build_ui()
+	_frontier()
 	tool.style = JAPANESE
 	site.garden_style = JAPANESE
 	tool.hint_changed.connect(func(t: String) -> void:
@@ -157,6 +158,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_save()
 		elif (k.ctrl_pressed or k.meta_pressed) and (k.keycode == KEY_O or k.keycode == KEY_L):
 			_load()
+
+
+## Le monde s'étend quand on construit au bord (voir BastideFrontier).
+func _frontier() -> void:
+	var fr := BastideFrontier.new()
+	fr.name = "Frontiere"
+	fr.site = site
+	fr.camera = camera
+	add_child(fr)
+	var decor := get_node_or_null("Decor")
+	fr.extended.connect(func(center: Vector2, radius: float) -> void:
+		if decor and decor.has_method("open_clearing"):
+			decor.open_clearing(center, radius, fr)
+		var where := BastideFrontier.cardinal(center)
+		_toast_msg("De nouvelles terres s'ouvrent %s%s" % ["à l'" if where in ["est", "ouest"] else "au ", where]))
 
 
 # --- Sauvegarde -----------------------------------------------------------------

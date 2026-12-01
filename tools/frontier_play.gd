@@ -88,10 +88,9 @@ func _run() -> void:
 	_check(absf(terrain.field.height(72, 0) - h_after) < 0.01, "le relief lu est à jour")
 	var trees_after := _trees_near(Vector2(72, 0), 26.0)
 	print("    arbres à moins de 26 m : %d → %d" % [trees_before, trees_after])
-	_check(trees_after == 0 or trees_after < trees_before, "les arbres libèrent la place")
+	_check(trees_after == 0, "les arbres libèrent la place")
 	_check(cam.clamp_to_bounds(Vector2(70, 0)).distance_to(Vector2(70, 0)) < 0.01, "la caméra peut y aller")
-	_check(scene.find_children("Bosquet_*", "", false, false).size() + scene.get_node("Decor").find_children("Bosquet_*", "", false, false).size() >= 1,
-		"un bosquet pousse autour")
+	_check(scene.get_node("Decor").find_children("Bosquet_*", "", false, false).is_empty(), "pas de bosquet de décor fixe")
 	await _wait(3.0)
 	cam.glide_to(Vector3(55, 0, 2), 70.0, 60.0, 0.1)
 	await _wait(1.5)

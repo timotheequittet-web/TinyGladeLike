@@ -8,6 +8,8 @@ const GROUND_SHADER := preload("res://demos/04_runtime/ground.gdshader")
 ## Rayon de la clairière laissée libre pour construire.
 @export var clearing_radius := 34.0
 @export var decor_seed := 7
+## Bosquets de décor (fixes, impossibles à retirer en jeu) : éteints par défaut.
+@export var plant_groves := false
 ## Pétales de cerisier qui dérivent autour de ce que regarde la caméra.
 @export var follow: Node3D
 
@@ -36,7 +38,10 @@ func _ready() -> void:
 		_hills()
 	# L'étang de la démo est maintenant une vraie structure (BastidePond, dans le
 	# hameau de départ) : il creuse le relief et vit avec le reste.
-	_groves()
+	# Plus de bosquets de décor : on ne pouvait pas les retirer. Les arbres sont
+	# désormais tous des forêts posées (outil B), qu'on efface comme le reste.
+	if plant_groves:
+		_groves()
 	_petals_fx()
 	if _terrain:
 		_terrain.changed.connect(_resnap_rocks)
@@ -125,6 +130,8 @@ func open_clearing(center: Vector2, radius: float, frontier: BastideFrontier = n
 		host.name = "Bosquet_%d" % get_child_count()
 		add_child(host)
 		_grove(host, center, radius + 4.0, 34.0, 26, false, frontier)
+	if not plant_groves:
+		return
 	if _terrain:
 		_terrain.changed.connect(plant, CONNECT_ONE_SHOT)
 	else:

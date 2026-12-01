@@ -206,7 +206,7 @@ func _burrow_ground(fp: PackedVector2Array) -> Dictionary:
 		var x := near.position.x
 		while x <= near.end.x:
 			var w := xf * Vector3(x, 0.0, y)
-			lift = maxf(lift, terrain.base_field.height(w.x, w.z))
+			lift = maxf(lift, terrain.natural_field().height(w.x, w.z))
 			x += step
 		y += step
 	var area := box.grow(9.0)
@@ -247,7 +247,7 @@ func set_interior_active(on: bool) -> void:
 func _drape_field() -> BastideHeightField:
 	if is_burrow():
 		var t := BastideTerrain.find(self)
-		return t.base_field if t else null
+		return t.natural_field() if t else null
 	return super._drape_field()
 
 

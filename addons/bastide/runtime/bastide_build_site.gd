@@ -282,6 +282,9 @@ func make_node(rec: Dictionary) -> BastideStructure:
 		"hill":
 			node = BastideHill.new()
 			node.name = "Colline"
+		"plateau":
+			node = BastidePlateau.new()
+			node.name = "Palier"
 		_:
 			node = BastideWall.new()
 			node.name = "Mur"
@@ -361,6 +364,12 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		po.set_footprint(local)
 	elif node is BastideHill:
 		(node as BastideHill).set_footprint(local)
+	elif node is BastidePlateau:
+		var pl := node as BastidePlateau
+		var lv := float(rec.get("level", NAN))
+		if not is_nan(lv) and (is_nan(pl.level) or not is_equal_approx(pl.level, lv)):
+			pl.level = lv
+		pl.set_footprint(local)
 	elif node is BastideFarm:
 		var fa := node as BastideFarm
 		var fk := int(rec.get("farm_kind", 0))
@@ -657,7 +666,7 @@ func _puff(rec: Dictionary) -> void:
 		pts = PackedVector3Array([pts[0] + Vector3(-0.8, 0, 0), pts[0] + Vector3(0.8, 0, 0)])
 	if pts.size() < 2:
 		return
-	var closed: bool = rec.get("kind", "") in ["house", "terrace", "forest", "pond", "farm", "hill"] or bool(rec.get("closed", false))
+	var closed: bool = rec.get("kind", "") in ["house", "terrace", "forest", "pond", "farm", "hill", "plateau"] or bool(rec.get("closed", false))
 	var emit_pts := PackedVector3Array()
 	var path := BastideStroke.resample(pts, 0.6, closed)
 	for p in path:

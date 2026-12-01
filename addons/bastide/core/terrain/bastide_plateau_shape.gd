@@ -1,0 +1,350 @@
+@tool
+class_name BastidePlateauShape
+extends RefCounted
+## Palier : un contour fermé devient un plateau plat à la hauteur `level`, tenu par
+## un haut mur de soutènement en pierre (fruit, couronnement). Un chemin qui passe le
+## bord reçoit un grand escalier taillé dans le mur, avec ses lanternes.
+##
+## Fonctions pures (n'importe quel thread). Les paliers s'empilent : le pied du mur
+## descend jusqu'au sol tel qu'il est autour (y compris un palier plus bas).
+
+## Hauteur d'une marche et giron (m).
+const RISE := 0.19
+const RUN := 0.34
+## Épaisseur du mur au sommet, et fruit (recul du parement par mètre de hauteur).
+const THICK := 0.95
+const BATTER := 0.16
+## Couronnement : hauteur au-dessus du plateau.
+const CAP := 0.24
+## En deçà, pas d'escalier : le chemin descend tout seul.
+const MIN_DROP := 0.45
+
+
+## Contour adouci (les angles du tracé sont arrondis), sens direct.
+static func outline(points: PackedVector3Array) -> PackedVector2Array:
+	var sm := BastideStroke.smooth(points, true, 2, 0.22, 0.9)
+	var rs := BastideStroke.resample(sm, 1.0, true)
+	var out := PackedVector2Array()
+	for p in rs:
+		out.append(Vector2(p.x, p.z))
+	if out.size() >= 3 and out[0].distance_to(out[out.size() - 1]) < 0.3:
+		out.remove_at(out.size() - 1)
+	return BastidePolygon.ensure_direct(out)
+
+
+## Relief à poser : chaque sommet du terrain dans le contour prend la hauteur `level`.
+## `poly` : contour en monde (xz).
+static func carve(poly: PackedVector2Array, level: float, base: BastideHeightField) -> Dictionary:
+	if poly.size() < 3 or base == null:
+		return {}
+	var box := Rect2(poly[0], Vector2.ZERO)
+	for q in poly:
+		box = box.expand(q)
+	var area := box.grow(base.cell)
+	var i0 := maxi(0, floori((area.position.x - base.origin.x) / base.cell))
+	var j0 := maxi(0, floori((area.position.y - base.origin.y) / base.cell))
+	var i1 := mini(base.width - 1, ceili((area.end.x - base.origin.x) / base.cell))
+	var j1 := mini(base.depth - 1, ceili((area.end.y - base.origin.y) / base.cell))
+	var w := maxi(0, i1 - i0 + 1)
+	var d := maxi(0, j1 - j0 + 1)
+	var heights := PackedFloat32Array()
+	heights.resize(w * d)
+	for jj in d:
+		for ii in w:
+			var p := base.origin + Vector2(i0 + ii, j0 + jj) * base.cell
+			heights[jj * w + ii] = level if Geometry2D.is_point_in_polygon(p, poly) else NAN
+	var r := Rect2(base.origin + Vector2(i0, j0) * base.cell, Vector2(w, d) * base.cell)
+	return {"type": "plateau", "level": level, "i0": i0, "j0": j0, "w": w, "d": d, "heights": heights,
+		"rect": r.grow(base.cell * 2.0)}
+
+
+## Hauteur proposée pour un nouveau palier : `rise` au-dessus du sol moyen autour.
+static func auto_level(poly: PackedVector2Array, field: BastideHeightField, rise := 3.0) -> float:
+	if field == null or poly.size() < 3:
+		return rise
+	var sum := 0.0
+	var n := 0
+	for i in poly.size():
+		var o := poly[i] - BastidePolygon.miter(poly, i, 2.0) * 2.0
+		sum += field.height(o.x, o.y)
+		n += 1
+	return snappedf(sum / n + rise, 0.5)
+
+
+## Mur de soutènement et escaliers. `poly` : contour en monde ; `xf` : repère local du
+## nœud → monde (le maillage est rendu en local) ; `field` : relief actuel ;
+## `paths` : chemins du voisinage, en monde [{points: PackedVector3Array, width}].
+static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field: BastideHeightField,
+		style: BastideStyle, seed: int, paths: Array, with_collision: bool) -> BastideBuildResult:
+	var res := BastideBuildResult.new()
+	var n := poly.size()
+	if n < 3 or field == null:
+		return res
+	var inv := xf.affine_inverse()
+	var L := func(x: float, y: float, z: float) -> Vector3: return inv * Vector3(x, y, z)
+	var ws := style.get_wall_style()
+	var stone := Color(ws.stone_color.darkened(0.12), 0.0)
+	var stone_alt := Color(ws.stone_color_alt.darkened(0.1), 0.0)
+	var cap_col := Color(ws.stone_color.lightened(0.04), 1.0)
+	var mortar := ws.mortar_color
+	var mb := BastideMeshBuilder.new()
+	var coll: BastideBuildResult = res if with_collision else null
+
+	# Escaliers d'abord : ils ouvrent le mur.
+	var stairs := _find_stairs(poly, level, field, paths)
+	var gap := PackedByteArray()
+	gap.resize(n)
+	for s: Dictionary in stairs:
+		# Le mur s'ouvre sur toute la largeur de l'escalier et de ses limons ; les
+		# limons s'élargissent jusqu'aux bouts du mur, pour ne laisser aucun creux.
+		var reach := float(s["hw"]) + 0.42
+		for i in n:
+			var a: Vector2 = poly[i] - s["x"]
+			var b: Vector2 = poly[(i + 1) % n] - s["x"]
+			var ta := a.dot(s["t"])
+			var tb := b.dot(s["t"])
+			if absf(a.dot(s["n"])) > 2.0 and absf(b.dot(s["n"])) > 2.0:
+				continue
+			if minf(ta, tb) < float(s["hw"]) + 0.42 and maxf(ta, tb) > -float(s["hw"]) - 0.42:
+				gap[i] = 1
+				reach = maxf(reach, maxf(absf(ta), absf(tb)) + 0.1)
+		s["cheek"] = reach
+
+	# Sommets du mur : intérieur, sommet extérieur, pied (avec le fruit).
+	var top := PackedFloat32Array()
+	var foot := PackedFloat32Array()
+	var outer := PackedVector2Array()
+	var base := PackedVector2Array()
+	var inner := PackedVector2Array()
+	var cope := PackedVector2Array()
+	top.resize(n)
+	foot.resize(n)
+	for i in n:
+		var m := BastidePolygon.miter(poly, i, 2.0)   # vers l'intérieur
+		var o := poly[i] - m * THICK
+		var far := poly[i] - m * (THICK + 1.6)
+		var g := minf(field.height(o.x, o.y), field.height(far.x, far.y))
+		var t := maxf(level, field.height(far.x, far.y) + 0.05)
+		top[i] = t
+		foot[i] = minf(g, t) - 0.35
+		outer.append(o)
+		base.append(poly[i] - m * (THICK + BATTER * maxf(t - foot[i], 0.0)))
+		inner.append(poly[i] + m * INNER)
+		cope.append(poly[i] + m * 0.12)
+	for i in n:
+		if gap[i] == 1:
+			continue
+		var j := (i + 1) % n
+		var mid := (poly[i] + poly[j]) * 0.5
+		var out_n := -BastidePolygon.inward_normal(poly, i)
+		var col := stone if BastideRng.randf_at(seed, "pan", i) > 0.4 else stone_alt
+		# Parement : appareillage dessiné par le shader (alpha 0), légère inclinaison.
+		mb.add_quad(ROLE_STONE, L.call(outer[i].x, top[i], outer[i].y), L.call(outer[j].x, top[j], outer[j].y),
+				L.call(base[j].x, foot[j], base[j].y), L.call(base[i].x, foot[i], base[i].y),
+				inv.basis * Vector3(out_n.x, 0.15, out_n.y), col, col, col, col)
+		# Dessus du mur (sous le couronnement), et retour intérieur si le sol monte au-delà.
+		mb.add_quad(ROLE_STONE, L.call(cope[i].x, top[i] - 0.02, cope[i].y), L.call(cope[j].x, top[j] - 0.02, cope[j].y),
+				L.call(outer[j].x, top[j], outer[j].y), L.call(outer[i].x, top[i], outer[i].y),
+				inv.basis * Vector3.UP, Color(col, 1.0), Color(col, 1.0), Color(col, 1.0), Color(col, 1.0))
+		# Chemin de ronde dallé côté palier : il couvre la bande où le relief (mailles
+		# d'1 m) redescend vers le mur, pour qu'aucune fente ne s'ouvre au bord.
+		var slab := Color(cap_col.darkened(0.1 + BastideRng.randf_at(seed, "dalle", i) * 0.08), 1.0)
+		var sk: Array = []
+		for yy in [level - 0.6, minf(top[i], top[j]) + 0.03]:
+			for q: Vector2 in [inner[i] + (inner[j] - inner[i]) * 0.015, inner[j] - (inner[j] - inner[i]) * 0.015,
+					cope[j] + (cope[i] - cope[j]) * 0.015, cope[i] + (cope[j] - cope[i]) * 0.015]:
+				sk.append(L.call(q.x, yy, q.y))
+		mb.add_block(ROLE_STONE, sk, 0.03, 0.006, slab, mortar)
+		if top[i] > level + 0.1 or top[j] > level + 0.1:
+			mb.add_quad(ROLE_STONE, L.call(inner[i].x, level - 0.3, inner[i].y), L.call(inner[j].x, level - 0.3, inner[j].y),
+					L.call(inner[j].x, top[j], inner[j].y), L.call(inner[i].x, top[i], inner[i].y),
+					inv.basis * Vector3(-out_n.x, 0.0, -out_n.y), col, col, col, col)
+		# Couronnement : grandes pierres taillées, un peu de travers.
+		var ct := maxf(top[i], top[j])
+		var jit := BastideRng.signed_at(seed, "chaperon", i) * 0.03
+		var kk: Array = []
+		for yy in [ct - 0.06, ct + CAP + jit]:
+			for q: Vector2 in [cope[i] + (cope[j] - cope[i]) * 0.02, cope[j] - (cope[j] - cope[i]) * 0.02,
+					outer[j] + (outer[i] - outer[j]) * 0.02 - out_n * 0.06, outer[i] + (outer[j] - outer[i]) * 0.02 - out_n * 0.06]:
+				kk.append(L.call(q.x, yy, q.y))
+		var tint := BastideRng.signed_at(seed, "teinte", i) * 0.06
+		mb.add_block(ROLE_STONE, kk, 0.035, 0.012, cap_col.lightened(tint) if tint > 0.0 else cap_col.darkened(-tint), mortar)
+		if coll:
+			var ck: Array = []
+			for yy in [minf(foot[i], foot[j]), ct + CAP]:
+				for q: Vector2 in [inner[i], inner[j], base[j], base[i]]:
+					ck.append(L.call(q.x, yy, q.y))
+			coll.add_box(ck)
+		# Lierre qui retombe ici et là du couronnement.
+		if BastideRng.randf_at(seed, "lierre", i) < 0.22 and top[i] - foot[i] > 1.5:
+			_ivy(mb, L, outer[i].lerp(outer[j], 0.5), out_n, ct, minf(top[i] - foot[i] - 0.4, 1.2 + BastideRng.randf_at(seed, "lierre_h", i) * 2.0), seed + i)
+
+	for s: Dictionary in stairs:
+		_stair(mb, L, inv, s, level, stone, cap_col, mortar, seed, coll)
+	res.mesh = mb.commit({ROLE_STONE: style.get_material(), ROLE_LEAF: style.get_foliage_material(),
+		ROLE_PAPER: style.get_paper_material()})
+	res.anchors["stairs"] = stairs.size()
+	var lights := PackedVector3Array()
+	for s: Dictionary in stairs:
+		for p: Vector3 in s.get("lanterns", []):
+			lights.append(inv * p)
+	res.anchors["lights"] = lights
+	res.stats = {"segments": n, "stairs": stairs.size(), "triangles": mb.triangle_count}
+	return res
+
+
+## Largeur du chemin de ronde côté palier (couvre une maille de relief en diagonale).
+const INNER := 1.45
+
+const ROLE_STONE := &"stone"
+const ROLE_LEAF := &"leaf"
+const ROLE_PAPER := &"paper"
+
+
+## Là où un chemin franchit le bord : point de passage, sens de la descente, largeur.
+static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideHeightField, paths: Array) -> Array:
+	var out: Array = []
+	for p: Dictionary in paths:
+		var pts: PackedVector3Array = p.get("points", PackedVector3Array())
+		var hw := float(p.get("width", 1.5)) * 0.5 + 0.25
+		for k in range(pts.size() - 1):
+			var a := Vector2(pts[k].x, pts[k].z)
+			var b := Vector2(pts[k + 1].x, pts[k + 1].z)
+			var ina := Geometry2D.is_point_in_polygon(a, poly)
+			if ina == Geometry2D.is_point_in_polygon(b, poly):
+				continue
+			# Arête du contour franchie.
+			for i in poly.size():
+				var c := poly[i]
+				var d := poly[(i + 1) % poly.size()]
+				var x: Variant = Geometry2D.segment_intersects_segment(a, b, c, d)
+				if x == null:
+					continue
+				var nn := -BastidePolygon.inward_normal(poly, i)
+				var t := Vector2(-nn.y, nn.x)
+				var g := 0.0
+				var count := 0
+				var x2: Vector2 = x
+				var drop := 0.0
+				for it in 3:
+					var reach := THICK + 0.6 + count * RUN
+					var q := x2 + nn * reach
+					g = field.height(q.x, q.y)
+					drop = level - g
+					if drop < MIN_DROP:
+						count = 0
+						break
+					count = ceili(drop / RISE)
+				if count <= 1:
+					continue
+				var dup := false
+				for s: Dictionary in out:
+					if (s["x"] as Vector2).distance_to(x2) < hw * 2.0 + 1.0:
+						dup = true
+				if not dup:
+					out.append({"x": x2, "n": nn, "t": t, "hw": hw, "ground": g, "count": count})
+	return out
+
+
+static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dictionary, level: float,
+		stone: Color, cap_col: Color, mortar: Color, seed: int, coll: BastideBuildResult) -> void:
+	var x: Vector2 = s["x"]
+	var nn: Vector2 = s["n"]
+	var t: Vector2 = s["t"]
+	var hw: float = s["hw"]
+	var count: int = s["count"]
+	var g: float = s["ground"]
+	var rise := (level - g) / count
+	var start := -0.1
+	var lanterns := PackedVector3Array()
+	var low := g - 0.4
+	for k in range(1, count + 1):
+		var y := level - rise * k
+		var a := start + (k - 1) * RUN
+		var b := a + RUN + 0.04
+		var tread := Color(cap_col.darkened(0.04 + BastideRng.randf_at(seed, "marche", k) * 0.08), 1.0)
+		var kk: Array = []
+		for yy in [low, y]:
+			for q: Vector2 in [x - t * hw + nn * a, x + t * hw + nn * a, x + t * hw + nn * b, x - t * hw + nn * b]:
+				kk.append(L.call(q.x, yy, q.y))
+		mb.add_block(ROLE_STONE, kk, 0.025, 0.008, tread, mortar)
+		if coll:
+			coll.add_box(kk)
+		# Limons : murets de pierre de part et d'autre, en gradins.
+		for side in [-1.0, 1.0]:
+			var e0: Vector2 = x + t * side * hw
+			var e1: Vector2 = x + t * side * float(s.get("cheek", hw + 0.42))
+			var ck: Array = []
+			var cy := maxf(y + 0.5, level + CAP) if a < THICK else y + 0.5
+			for yy in [low, cy]:
+				for q: Vector2 in [e0 + nn * a, e1 + nn * a, e1 + nn * b, e0 + nn * b]:
+					ck.append(L.call(q.x, yy, q.y))
+			mb.add_block(ROLE_STONE, ck, 0.03, 0.01, stone, mortar)
+			if coll:
+				coll.add_box(ck)
+	# Palier dallé en haut des marches, jusqu'au chemin de ronde : pas de creux derrière.
+	var cw := float(s.get("cheek", hw + 0.42))
+	var lk: Array = []
+	for yy in [level - 0.6, level + 0.03]:
+		for q: Vector2 in [x - t * cw - nn * INNER, x + t * cw - nn * INNER, x + t * cw + nn * (start + 0.02), x - t * cw + nn * (start + 0.02)]:
+			lk.append(L.call(q.x, yy, q.y))
+	mb.add_block(ROLE_STONE, lk, 0.03, 0.006, Color(cap_col.darkened(0.08), 1.0), mortar)
+	if coll:
+		coll.add_box(lk)
+	# Deux lanternes de pierre au pied, une de chaque côté.
+	var foot_d := start + count * RUN + 0.55
+	for side in [-1.0, 1.0]:
+		var c: Vector2 = x + nn * foot_d + t * side * (hw + 0.2)
+		var gy := g
+		_lantern(mb, L, c, gy, cap_col, mortar)
+		lanterns.append(Vector3(c.x, gy + 1.0, c.y))
+		if coll:
+			var ck: Array = []
+			for yy in [gy, gy + 1.2]:
+				for q: Vector2 in [c + Vector2(-0.2, -0.2), c + Vector2(0.2, -0.2), c + Vector2(0.2, 0.2), c + Vector2(-0.2, 0.2)]:
+					ck.append(L.call(q.x, yy, q.y))
+			coll.add_box(ck)
+	s["lanterns"] = lanterns
+
+
+static func _lantern(mb: BastideMeshBuilder, L: Callable, c: Vector2, gy: float, col: Color, mortar: Color) -> void:
+	var parts := [[0.2, gy - 0.1, gy + 0.12], [0.08, gy + 0.12, gy + 0.78], [0.18, gy + 0.78, gy + 0.84]]
+	for p: Array in parts:
+		var r: float = p[0]
+		var kk: Array = []
+		for yy in [p[1], p[2]]:
+			for q: Vector2 in [c + Vector2(-r, -r), c + Vector2(r, -r), c + Vector2(r, r), c + Vector2(-r, r)]:
+				kk.append(L.call(q.x, yy, q.y))
+		mb.add_block(ROLE_STONE, kk, 0.02, 0.006, col, mortar)
+	var lk: Array = []
+	for yy in [gy + 0.84, gy + 1.08]:
+		for q: Vector2 in [c + Vector2(-0.12, -0.12), c + Vector2(0.12, -0.12), c + Vector2(0.12, 0.12), c + Vector2(-0.12, 0.12)]:
+			lk.append(L.call(q.x, yy, q.y))
+	mb.add_block(ROLE_PAPER, lk, 0.01, 0.0, Color(1.0, 0.86, 0.6), Color(0.6, 0.42, 0.25))
+	var rk: Array = []
+	for yy in [gy + 1.08, gy + 1.2]:
+		for q: Vector2 in [c + Vector2(-0.24, -0.24), c + Vector2(0.24, -0.24), c + Vector2(0.24, 0.24), c + Vector2(-0.24, 0.24)]:
+			rk.append(L.call(q.x, yy, q.y))
+	mb.add_block(ROLE_STONE, rk, 0.05, 0.02, col.darkened(0.05), mortar)
+
+
+## Rideau de lierre qui retombe du haut du mur : petites feuilles en losanges.
+static func _ivy(mb: BastideMeshBuilder, L: Callable, at: Vector2, out_n: Vector2, top: float, length: float, seed: int) -> void:
+	var t := Vector2(-out_n.y, out_n.x)
+	var leaf := Color(0.27, 0.38, 0.16)
+	var count := int(length * 14.0)
+	for k in count:
+		var u := BastideRng.randf_at(seed, "lierre_u", k)
+		var dy := length * pow(BastideRng.randf_at(seed, "lierre_y", k), 0.7)
+		var spread := 0.9 * (1.0 - dy / maxf(length, 0.01) * 0.6)
+		var c := at + t * (u - 0.5) * 2.0 * spread + out_n * (0.04 + dy * BATTER)
+		var y := top - dy
+		var s := 0.07 + BastideRng.randf_at(seed, "lierre_s", k) * 0.05
+		var col := leaf.lightened(BastideRng.randf_at(seed, "lierre_c", k) * 0.2)
+		var p0: Vector3 = L.call(c.x, y + s, c.y)
+		var p1: Vector3 = L.call(c.x + t.x * s, y, c.y + t.y * s)
+		var p2: Vector3 = L.call(c.x, y - s, c.y)
+		var p3: Vector3 = L.call(c.x - t.x * s, y, c.y - t.y * s)
+		var nrm := Vector3(out_n.x, 0.3, out_n.y).normalized()
+		mb.add_tri_2s(ROLE_LEAF, p0, p1, p2, nrm, col, col, col.darkened(0.1))
+		mb.add_tri_2s(ROLE_LEAF, p0, p2, p3, nrm, col, col.darkened(0.1), col)

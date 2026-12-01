@@ -89,8 +89,8 @@ func _init() -> void:
 	cam.target = Vector3(0, 0, 0)
 	cam.distance = 70.0
 	cam.yaw_degrees = -25.0
-	cam.max_distance = 75.0
-	cam.bounds_radius = 45.0
+	cam.max_distance = 120.0
+	cam.bounds_radius = 62.0
 	_add(root, cam)
 
 	# --- Décor (prairie, arbres, étang, pétales) : collision du sol sur la couche 2 ---
@@ -103,7 +103,9 @@ func _init() -> void:
 	# l'étang sur un replat.
 	var terrain := BastideTerrain.new()
 	terrain.name = "Terrain"
-	terrain.flat_zones = [Vector4(-27, 16, 10.5, 7.0)] as Array[Vector4]
+	terrain.flat_zones = [Vector4(-35.1, 20.8, 13.6, 9.0)] as Array[Vector4]
+	terrain.clearing_radius = 52.0
+	terrain.hill_full = 132.0
 	root.add_child(terrain)
 	terrain.owner = root
 	root.move_child(terrain, 0)

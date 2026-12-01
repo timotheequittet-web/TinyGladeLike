@@ -113,6 +113,10 @@ static func placement_axis(base: Vector3, steps: int, p: Vector3, footprints: Ar
 ## Distance (m) en dessous de laquelle une façade qu'on déplace s'aligne sur celle
 ## d'une maison voisine (dans le prolongement, ou collée contre elle).
 const SLIDE_MAGNET := 0.45
+## Même chose pour une maison : plus fort, on la colle sans viser au centimètre.
+const HOUSE_MAGNET := 1.0
+## Plus long décalage qu'on s'autorise pour sortir une maison d'une autre.
+const PUSH_MAX := 3.0
 
 
 ## Décalage (sur XZ) qui aligne le contour `moving` qu'on fait glisser sur les
@@ -163,6 +167,64 @@ static func slide_magnet(moving: PackedVector2Array, footprints: Array, tol := S
 			out += (c[1] as Vector2) * float(c[2])
 			break
 	return out
+
+
+## Plus petit décalage (sur XZ) qui sort le contour `moving` de tous les contours
+## `obstacles` qu'il chevauche : il vient se coller contre eux au lieu de s'arrêter
+## net. On essaie les normales des façades (des deux côtés) ; Vector2.ZERO s'il ne
+## chevauche rien, Vector2.INF si aucun décalage de moins de `max_push` m ne suffit.
+static func push_out(moving: PackedVector2Array, obstacles: Array, max_push := PUSH_MAX) -> Vector2:
+	var hits: Array = []
+	for fp: PackedVector2Array in obstacles:
+		if fp.size() >= 3 and overlaps(moving, fp):
+			hits.append(fp)
+	if hits.is_empty():
+		return Vector2.ZERO
+	var axes: Array[Vector2] = []
+	for poly: PackedVector2Array in hits + [moving]:
+		for i in poly.size():
+			var e := poly[(i + 1) % poly.size()] - poly[i]
+			if e.length() < 0.3:
+				continue
+			var nrm := Vector2(-e.y, e.x).normalized()
+			var dup := false
+			for a in axes:
+				if absf(a.cross(nrm)) < 0.02:
+					dup = true
+					break
+			if not dup:
+				axes.append(nrm)
+	var cands: Array = []
+	for ax in axes:
+		var m := _span(moving, ax)
+		for fp: PackedVector2Array in hits:
+			var o := _span(fp, ax)
+			for d: float in [o.y - m.x, o.x - m.y]:
+				if absf(d) <= max_push:
+					cands.append(ax * d)
+	cands.sort_custom(func(x: Vector2, y: Vector2) -> bool: return x.length_squared() < y.length_squared())
+	for c: Vector2 in cands:
+		var moved := PackedVector2Array()
+		for q in moving:
+			moved.append(q + c)
+		var free := true
+		for fp: PackedVector2Array in obstacles:
+			if fp.size() >= 3 and overlaps(moved, fp):
+				free = false
+				break
+		if free:
+			return c
+	return Vector2.INF
+
+
+static func _span(poly: PackedVector2Array, ax: Vector2) -> Vector2:
+	var lo := INF
+	var hi := -INF
+	for q in poly:
+		var d := q.dot(ax)
+		lo = minf(lo, d)
+		hi = maxf(hi, d)
+	return Vector2(lo, hi)
 
 
 ## Vrai si deux contours au sol se chevauchent (plus de `min_area` m²).

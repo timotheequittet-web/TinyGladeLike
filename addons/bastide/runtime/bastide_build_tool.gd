@@ -118,8 +118,8 @@ signal history_changed(can_undo: bool, can_redo: bool)
 @export_flags_3d_physics var ground_mask := 0
 ## Pas d'arrondi des dimensions des maisons.
 @export var house_snap := 0.5
-@export var house_min_side := 4.0
-@export var house_max_side := 22.0
+@export var house_min_side := 5.0
+@export var house_max_side := 28.0
 ## Plus grand côté d'une terrasse.
 @export var terrace_max_side := 12.0
 ## Longueur minimale d'un mur.
@@ -172,6 +172,7 @@ var _mat_selected: ShaderMaterial
 var _ghost_overlay: ShaderMaterial
 var _torii_snapped := false
 var _terrace_engawa := false
+var _terrace_bridge := false
 var _rng := RandomNumberGenerator.new()
 
 ## Orientation des maisons, terrasses et torii qu'on pose, en crans de 15° par
@@ -335,8 +336,12 @@ func paste() -> void:
 	rec["points"] = _shift(pts, off)
 	if rec["kind"] in ["house", "terrace"]:
 		var R := BastideOrientationRules
-		var m := R.slide_magnet(R.flat(rec["points"]), _house_footprints(-1))
+		var m := R.slide_magnet(R.flat(rec["points"]), _house_footprints(-1),
+				R.HOUSE_MAGNET if rec["kind"] == "house" else R.SLIDE_MAGNET)
 		rec["points"] = _shift(rec["points"], Vector3(m.x, 0.0, m.y))
+		var push := R.push_out(R.flat(rec["points"]), _house_footprints(-1))
+		if push != Vector2.INF:
+			rec["points"] = _shift(rec["points"], Vector3(push.x, 0.0, push.y))
 		for fp: PackedVector2Array in _house_footprints(-1):
 			if R.overlaps(R.flat(rec["points"]), fp):
 				hint_changed.emit("Pas de place ici : elle toucherait une maison")
@@ -682,7 +687,15 @@ func _followers(id: int) -> Array:
 			continue
 		var r: Dictionary = site.get_record(other)
 		if r["kind"] == "terrace" and _hugs(BastideOrientationRules.flat(r["points"]), fp):
-			out.append(other)
+			# Une passerelle tenue aussi par une autre maison reste avec elle.
+			var shared := false
+			for h in site.ids():
+				var hr: Dictionary = site.get_record(h)
+				if h != id and hr["kind"] == "house" and _hugs(BastideOrientationRules.flat(r["points"]), BastideOrientationRules.flat(hr["points"])):
+					shared = true
+					break
+			if not shared:
+				out.append(other)
 	return out
 
 
@@ -718,9 +731,16 @@ func _continue_move(g: Vector3) -> void:
 	var others := _house_footprints(selected)
 	var snapped := false
 	if kind in ["house", "terrace", "torii"]:
-		var m := R.slide_magnet(R.flat(_shift(main["points"], off)), others)
+		var m := R.slide_magnet(R.flat(_shift(main["points"], off)), others,
+				R.HOUSE_MAGNET if kind == "house" else R.SLIDE_MAGNET)
 		snapped = m != Vector2.ZERO
 		off += Vector3(m.x, 0.0, m.y)
+	if kind == "house" or kind == "terrace":
+		# Poussée contre une autre maison : elle glisse et se colle contre elle.
+		var push := R.push_out(R.flat(_shift(main["points"], off)), others)
+		if push != Vector2.INF and push != Vector2.ZERO:
+			off += Vector3(push.x, 0.0, push.y)
+			snapped = true
 	var recs: Array = []
 	for id: int in _move_ids:
 		var r: Dictionary = (_move_before[id] as Dictionary).duplicate(true)
@@ -1155,6 +1175,10 @@ func _draw_house(g: Vector3) -> void:
 			else:
 				target = -1
 				pts = rect
+	if target < 0 and _annex_of < 0:
+		# Tirée tout près d'une maison : elle s'aligne sur ses façades et se colle
+		# contre elle, au lieu de laisser un jour ou de mordre dedans.
+		pts = _stick_to_houses(pts)
 	if target < 0 and _annex_of >= 0 and (_overlapping_house(rect) < 0 or _overlapping_house(rect) != _annex_of):
 		_annex_of = -1
 		_draft_rec["floors"] = 0
@@ -1175,6 +1199,19 @@ func _draw_house(g: Vector3) -> void:
 	_draft_rec["points"] = pts
 	_draw_ink(pts, true)
 	_update_draft()
+
+
+## Aimante un contour de maison sur les façades voisines et le sort de celles
+## qu'il mord (repère du chantier, à plat).
+func _stick_to_houses(pts: PackedVector3Array) -> PackedVector3Array:
+	var R := BastideOrientationRules
+	var others := _house_footprints(-1)
+	var m := R.slide_magnet(R.flat(pts), others, R.HOUSE_MAGNET)
+	var out := _shift(pts, Vector3(m.x, 0.0, m.y))
+	var push := R.push_out(R.flat(out), others, 1.5)
+	if push != Vector2.INF:
+		out = _shift(out, Vector3(push.x, 0.0, push.y))
+	return out
 
 
 ## Pousse le rectangle `rect` hors du contour `house` (dans le repère de sa façade
@@ -1209,9 +1246,12 @@ func _push_out(rect: PackedVector3Array, house: PackedVector3Array, edge: Vector
 ## collé contre elle, il devient un engawa.
 func _draw_terrace(g: Vector3) -> void:
 	var pts := terrace_rect(_press_ground, g)
-	var engawa := BastideTerraceRules.house_side(pts, site.context()) >= 0
-	if engawa != _terrace_engawa:
+	var hside := BastideTerraceRules.house_side(pts, site.context())
+	var engawa := hside >= 0
+	var bridge := BastideTerraceRules.bridge_side(pts, site.context(), hside) >= 0
+	if engawa != _terrace_engawa or bridge != _terrace_bridge:
 		_terrace_engawa = engawa
+		_terrace_bridge = bridge
 		_emit_hint()
 	_draft_rec["points"] = pts
 	_draft_rec["entry"] = -1 if engawa else _entry_toward_camera(pts)
@@ -1815,9 +1855,11 @@ func current_hint() -> String:
 			if mode == Mode.PLATEAU:
 				return "Fais le tour du palier, relâche pour l'élever"
 			if mode == Mode.TERRACE:
+				if _terrace_bridge:
+					return "Relâche : une galerie qui relie les deux maisons"
 				if _terrace_engawa:
-					return "Relâche : un engawa le long de la façade"
-				return "Tire la terrasse  ·  contre une maison, elle devient un engawa  ·  molette : tourner (%s)" % _steps_text(place_steps)
+					return "Relâche : un engawa le long de la façade  ·  tire jusqu'à la maison d'en face pour les relier"
+				return "Tire la terrasse  ·  contre une maison, elle devient un engawa ; entre deux maisons, elle les relie  ·  molette : tourner (%s)" % _steps_text(place_steps)
 			if _merge_id >= 0:
 				return "Relâche pour agrandir la maison"
 			if _annex_of >= 0:

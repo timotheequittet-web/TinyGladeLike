@@ -46,6 +46,17 @@ const GROUP := &"bastide_terrain"
 	set(v):
 		tilt_dir = v
 		_queue()
+## Clairières ajoutées en jeu quand on construit au bord du monde (x, z, rayon) :
+## les collines s'y retirent en douceur (voir BastideFrontier).
+@export var clearings: Array[Vector3] = []:
+	set(v):
+		clearings = v
+		_queue()
+## Largeur du fondu entre une clairière ajoutée et les collines (m).
+@export var clearing_blend := 55.0:
+	set(v):
+		clearing_blend = v
+		_queue()
 @export_group("Collines")
 @export var hill_height := 16.0:
 	set(v):
@@ -365,6 +376,14 @@ static func _rebuild_structures(n: Node) -> void:
 func generate() -> BastideHeightField:
 	var n := int(ceil(size / cell)) + 1
 	var f := BastideHeightField.flat(Vector2(-size, -size) * 0.5, cell, n, n)
+	_fill(f, 0, 0, n - 1, n - 1)
+	for z4 in flat_zones:
+		_flatten(f, z4)
+	return f
+
+
+## Calcule le relief d'origine sur les cases [i0..i1] × [j0..j1] de `f`.
+func _fill(f: BastideHeightField, i0: int, j0: int, i1: int, j1: int) -> void:
 	var hills := FastNoiseLite.new()
 	hills.seed = seed
 	hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -376,21 +395,58 @@ func generate() -> BastideHeightField:
 	bumps.frequency = 0.045
 	bumps.fractal_octaves = 2
 	var td := tilt_dir.normalized() if tilt_dir.length() > 0.01 else Vector2.ZERO
-	for iz in n:
-		for ix in n:
+	for iz in range(j0, j1 + 1):
+		for ix in range(i0, i1 + 1):
 			var x := f.origin.x + ix * cell
 			var z := f.origin.y + iz * cell
 			var r := Vector2(x, z).length()
 			# Dans la clairière : bosses douces et une légère pente.
 			var h := bumps.get_noise_2d(x, z) * clearing_relief
 			h += clampf(Vector2(x, z).dot(td) / maxf(clearing_radius, 1.0), -1.5, 1.5) * tilt
-			# Au-delà : les collines montent, de plus en plus hautes.
+			# Au-delà : les collines montent, de plus en plus hautes (sauf dans les
+			# clairières ouvertes en jeu).
 			var k := smoothstep(clearing_radius, hill_full, r)
+			for c in clearings:
+				if k <= 0.0:
+					break
+				k = minf(k, smoothstep(c.z, c.z + clearing_blend, Vector2(x - c.x, z - c.y).length()))
 			h += k * (hills.get_noise_2d(x, z) * 0.5 + 0.55) * hill_height * (0.6 + 0.4 * k)
 			f.set_at(ix, iz, h)
+
+
+## Ouvre une clairière en jeu : les collines se retirent autour de `center` (monde),
+## seuls les morceaux du sol qui changent sont refaits, les structures voisines se
+## reposent. Renvoie la zone modifiée (vide si rien n'a bougé).
+func add_clearing(center: Vector2, radius: float) -> Rect2:
+	clearings.append(Vector3(center.x, center.y, radius))
+	if base_field == null:
+		return Rect2()
+	var f := base_field
+	var reach := radius + clearing_blend
+	var i0 := clampi(int((center.x - reach - f.origin.x) / f.cell), 0, f.width - 1)
+	var i1 := clampi(int((center.x + reach - f.origin.x) / f.cell) + 1, 0, f.width - 1)
+	var j0 := clampi(int((center.y - reach - f.origin.y) / f.cell), 0, f.depth - 1)
+	var j1 := clampi(int((center.y + reach - f.origin.y) / f.cell) + 1, 0, f.depth - 1)
+	var before := f.heights.duplicate()
+	_fill(f, i0, j0, i1, j1)
+	var box := Rect2(center - Vector2.ONE * reach, Vector2.ONE * reach * 2.0)
 	for z4 in flat_zones:
-		_flatten(f, z4)
-	return f
+		if box.grow(z4.z + z4.w).has_point(Vector2(z4.x, z4.y)):
+			_flatten(f, z4)
+	# Zone réellement changée (au centimètre) : rien d'autre n'est refait.
+	var lo := Vector2i(f.width, f.depth)
+	var hi := Vector2i(-1, -1)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var k := j * f.width + i
+			if absf(f.heights[k] - before[k]) > 0.01:
+				lo = Vector2i(mini(lo.x, i), mini(lo.y, j))
+				hi = Vector2i(maxi(hi.x, i), maxi(hi.y, j))
+	if hi.x < 0:
+		return Rect2()
+	var r := Rect2(f.origin + Vector2(lo) * f.cell, Vector2(hi - lo + Vector2i.ONE) * f.cell).grow(f.cell)
+	_mark_dirty(r)
+	return r
 
 
 static func _flatten(f: BastideHeightField, z4: Vector4) -> void:

@@ -8,6 +8,8 @@ const GROUND_SHADER := preload("res://demos/04_runtime/ground.gdshader")
 ## Rayon de la clairière laissée libre pour construire.
 @export var clearing_radius := 34.0
 @export var decor_seed := 7
+## Bosquets de décor (fixes, impossibles à retirer en jeu) : éteints par défaut.
+@export var plant_groves := false
 ## Pétales de cerisier qui dérivent autour de ce que regarde la caméra.
 @export var follow: Node3D
 
@@ -36,7 +38,10 @@ func _ready() -> void:
 		_hills()
 	# L'étang de la démo est maintenant une vraie structure (BastidePond, dans le
 	# hameau de départ) : il creuse le relief et vit avec le reste.
-	_groves()
+	# Plus de bosquets de décor : on ne pouvait pas les retirer. Les arbres sont
+	# désormais tous des forêts posées (outil B), qu'on efface comme le reste.
+	if plant_groves:
+		_groves()
 	_petals_fx()
 	if _terrain:
 		_terrain.changed.connect(_resnap_rocks)
@@ -96,7 +101,45 @@ func _hills() -> void:
 		add_child(mi)
 
 
+## Bosquets de départ autour de la clairière.
 func _groves() -> void:
+	_grove(self, Vector2.ZERO, clearing_radius + 4.0, 60.0, 80, true)
+
+
+## Le monde vient de s'étendre (BastideFrontier.extended) : les arbres et rochers
+## de la nouvelle clairière disparaissent, un bosquet pousse sur son pourtour.
+func open_clearing(center: Vector2, radius: float, frontier: BastideFrontier = null) -> void:
+	for body in find_children("*", "BastideTreeBody", true, false):
+		var tb := body as BastideTreeBody
+		var id := tb.tree_at(Vector3(center.x, 0, center.y), radius + 3.0)
+		while id >= 0:
+			tb.remove_tree(id)
+			id = tb.tree_at(Vector3(center.x, 0, center.y), radius + 3.0)
+	for r: Array in _rocks:
+		var mi := r[0] as MeshInstance3D
+		if Vector2(mi.position.x, mi.position.z).distance_to(center) < radius + 3.0:
+			mi.visible = false
+			r[1] = -100.0  # reste caché quand le relief change
+	# Le relief se recalcule à l'image suivante : on recale les arbres voisins et
+	# on plante le nouveau bosquet une fois le sol à jour.
+	var area := Rect2(center, Vector2.ZERO).grow(radius + (_terrain.clearing_blend if _terrain else 60.0) + 2.0)
+	var plant := func() -> void:
+		for body in find_children("*", "BastideTreeBody", true, false):
+			(body as BastideTreeBody).resnap(_terrain.field, area)
+		var host := Node3D.new()
+		host.name = "Bosquet_%d" % get_child_count()
+		add_child(host)
+		_grove(host, center, radius + 4.0, 34.0, 26, false, frontier)
+	if not plant_groves:
+		return
+	if _terrain:
+		_terrain.changed.connect(plant, CONNECT_ONE_SHOT)
+	else:
+		plant.call()
+
+
+func _grove(host: Node3D, center: Vector2, inner: float, spread: float, count: int, start: bool,
+		frontier: BastideFrontier = null) -> void:
 	# Les mêmes arbres que les forêts (kit nature, couronnes peintes d'Onsen) :
 	# feuillus, cèdres, pins taillés, cerisiers, quelques érables rouges et des bambous.
 	# Une instance par arbre, regroupées par modèle ; au loin, la version à peu de cartes.
@@ -105,18 +148,22 @@ func _groves() -> void:
 	var trunks: Array = []
 	var placed: Array[Vector2] = []
 	var tries := 0
-	while placed.size() < 80 and tries < 3000:
+	while placed.size() < count and tries < count * 40:
 		tries += 1
 		var a := _rng.randf() * TAU
-		var r := clearing_radius + 4.0 + pow(_rng.randf(), 1.6) * 60.0
-		var p := Vector2(cos(a) * r, sin(a) * r)
-		# Garde une trouée vers le sud (vue de départ de la caméra) et autour de l'étang.
-		if p.y > 0 and absf(p.x) < 14.0:
-			continue
-		if p.distance_to(Vector2(-27, 16)) < 12.0:
-			continue
-		# La forêt du hameau occupe le nord.
-		if p.y < -10.0 and p.y > -58.0 and absf(p.x) < 44.0:
+		var r := inner + pow(_rng.randf(), 1.6) * spread
+		var p := center + Vector2(cos(a) * r, sin(a) * r)
+		if start:
+			# Garde une trouée vers le sud (vue de départ de la caméra) et autour de l'étang.
+			if p.y > 0 and absf(p.x) < 14.0:
+				continue
+			if p.distance_to(Vector2(-27, 16)) < 12.0:
+				continue
+			# La forêt du hameau occupe le nord.
+			if p.y < -10.0 and p.y > -58.0 and absf(p.x) < 44.0:
+				continue
+		# Jamais dans les terres déjà ouvertes.
+		if frontier and frontier.depth(p) > -4.0:
 			continue
 		var too_close := false
 		for q in placed:
@@ -140,7 +187,7 @@ func _groves() -> void:
 		var sp := "sakura" if roll < 0.3 else ("cedre" if roll < 0.45 else ("matsu" if roll < 0.55 else ("momiji" if roll < 0.62 else ("chene" if roll < 0.8 else "hetre"))))
 		var size := {"sakura": 1.4, "cedre": 1.6, "matsu": 1.1, "momiji": 1.4, "chene": 1.3, "hetre": 1.3}[sp] as float
 		var variant := _rng.randi_range(0, 3)
-		var far := r > clearing_radius + 30.0
+		var far := r > inner + 26.0
 		var tr := BastideKitNature.tree(sp, variant, size, far)
 		var key := "%s%d%s" % [sp, variant, "f" if far else ""]
 		var parts := [_add_to(groups, "t" + key, {"mesh": tr["trunk"], "mat": BastideKitNature.trunk_material()}, xf),
@@ -156,8 +203,8 @@ func _groves() -> void:
 				func(p: Array) -> Array: return [index[p[0]], p[1]])
 	var body := BastideTreeBody.new()
 	body.name = "Troncs"
-	body.host = self
-	add_child(body)
+	body.host = host
+	host.add_child(body)
 	body.set_trunks(trunks)
 	for k: String in groups:
 		var g: Dictionary = groups[k]
@@ -174,7 +221,7 @@ func _groves() -> void:
 		mmi.material_override = g["mat"]
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if g.get("shadow", false) \
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
+		host.add_child(mmi)
 
 
 ## Ajoute une instance ; renvoie [clé du groupe, rang] (clé vide si rien n'est posé).

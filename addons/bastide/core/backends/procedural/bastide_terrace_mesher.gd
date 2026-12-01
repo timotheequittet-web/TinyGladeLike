@@ -28,7 +28,7 @@ const RAIL_HEIGHT := 0.78
 ## step_width, step_run, door}.
 static func plan(points: PackedVector3Array, gs: BastideGardenStyle, ctx: BastideGardenContext,
 		entry := -1, height := 0.0) -> Dictionary:
-	var out := {"rect": PackedVector3Array(), "house_side": -1, "entry": 0, "engawa": false}
+	var out := {"rect": PackedVector3Array(), "house_side": -1, "bridge_side": -1, "entry": 0, "engawa": false}
 	var rect := BastideTerraceRules.fit_rect(points)
 	if rect.size() != 4:
 		return out
@@ -47,6 +47,7 @@ static func plan(points: PackedVector3Array, gs: BastideGardenStyle, ctx: Bastid
 	var door_pos := mid + nrm * (0.1 if hside >= 0 else run + 0.08)
 	out["rect"] = rect
 	out["house_side"] = hside
+	out["bridge_side"] = BastideTerraceRules.bridge_side(rect, ctx, hside)
 	out["entry"] = esid
 	out["engawa"] = hside >= 0
 	out["height"] = h
@@ -116,7 +117,7 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 		mb.add_block(ROLE_WOOD, _box(at, us[0] - 0.08, us[us.size() - 1] + 0.08, v - 0.06, v + 0.06, post_top, under), 0.0, 0.0, beam, beam)
 	# Rive : planche frontale sous le bord du plancher, sur les côtés visibles.
 	for si in 4:
-		if si == hside:
+		if si == hside or si == int(pl["bridge_side"]):
 			continue
 		var q := _side_box(at, l0, l3, si, 0.04, 0.0, under - 0.17, under - 0.005)
 		mb.add_block(ROLE_WOOD, q, 0.0, 0.0, frame.lightened(0.04), frame)
@@ -207,9 +208,9 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 		result.add_box([rect[0], rect[1], rect[2], rect[3],
 			rect[0] + Vector3(0, top, 0), rect[1] + Vector3(0, top, 0), rect[2] + Vector3(0, top, 0), rect[3] + Vector3(0, top, 0)])
 	result.mesh = mb.commit(BastideGardenMesher.materials(style))
-	result.anchors = {"rect": rect, "doors": [pl["door"]], "engawa": hside >= 0, "height": h}
+	result.anchors = {"rect": rect, "doors": [pl["door"]], "engawa": hside >= 0, "bridge": int(pl["bridge_side"]) >= 0, "height": h}
 	result.stats = {"triangles": mb.triangle_count, "boards": boards, "posts": posts, "engawa": hside >= 0,
-		"entry": esid, "length": snappedf(maxf(l0, l3), 0.01), "depth": snappedf(minf(l0, l3), 0.01)}
+		"entry": esid, "bridge": int(pl["bridge_side"]) >= 0, "length": snappedf(maxf(l0, l3), 0.01), "depth": snappedf(minf(l0, l3), 0.01)}
 	return result
 
 

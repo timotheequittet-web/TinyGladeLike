@@ -118,8 +118,8 @@ signal history_changed(can_undo: bool, can_redo: bool)
 @export_flags_3d_physics var ground_mask := 0
 ## Pas d'arrondi des dimensions des maisons.
 @export var house_snap := 0.5
-@export var house_min_side := 4.0
-@export var house_max_side := 22.0
+@export var house_min_side := 5.0
+@export var house_max_side := 28.0
 ## Plus grand côté d'une terrasse.
 @export var terrace_max_side := 12.0
 ## Longueur minimale d'un mur.

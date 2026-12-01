@@ -39,8 +39,21 @@ var _toast: Label
 var _ui_visible := true
 
 
+## Le hameau de départ est dessiné un tiers plus grand que ses coordonnées
+## d'origine : pièces plus vastes, escaliers qui prennent moins de place.
+const VILLAGE_SCALE := 1.3
+
+
 ## Hameau de départ (coordonnées du chantier = monde).
 func _starting_village() -> Array:
+	var out := _village_plan()
+	for rec: Dictionary in out:
+		rec["points"] = (rec["points"] as Array).map(func(p: Array) -> Array:
+			return [p[0] * VILLAGE_SCALE, p[1], p[2] * VILLAGE_SCALE])
+	return out
+
+
+func _village_plan() -> Array:
 	var j := JAPANESE.resource_path
 	return [
 		{"kind": "house", "seed": 12, "floors": 2, "style": j, "door": 2,
@@ -124,7 +137,7 @@ func _ready() -> void:
 	_undo_btn.disabled = true
 	_redo_btn.disabled = true
 	# Arrivée en douceur : la caméra descend vers le hameau pendant qu'il sort de terre.
-	camera.glide_to(Vector3(-1, 0, -1), 30.0, 14.0, 0.9)
+	camera.glide_to(Vector3(-1, 0, -1), 36.0, 14.0, 0.9)
 	# Le hameau sort de terre, une maison après l'autre.
 	get_tree().create_timer(0.6).timeout.connect(func() -> void:
 		var data := _starting_village()

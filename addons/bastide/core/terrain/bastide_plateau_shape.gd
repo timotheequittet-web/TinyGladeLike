@@ -18,6 +18,8 @@ const BATTER := 0.16
 const CAP := 0.24
 ## En deçà, pas d'escalier : le chemin descend tout seul.
 const MIN_DROP := 0.45
+## Biais maximal d'un escalier par rapport au mur (degrés) : il suit le chemin.
+const STAIR_SKEW := 35.0
 
 
 ## Contour adouci (les angles du tracé sont arrondis), sens direct.
@@ -220,7 +222,15 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 				var x: Variant = Geometry2D.segment_intersects_segment(a, b, c, d)
 				if x == null:
 					continue
-				var nn := -BastidePolygon.inward_normal(poly, i)
+				# L'escalier descend dans le sens du chemin (vers l'extérieur), pour
+				# que le chemin arrive bien dans l'axe des marches ; au plus 35° de
+				# biais par rapport au mur, au-delà le mur ne s'ouvrirait plus net.
+				var wall_n := -BastidePolygon.inward_normal(poly, i)
+				var nn := (b - a).normalized() if ina else (a - b).normalized()
+				var cos_max := cos(deg_to_rad(STAIR_SKEW))
+				if nn.dot(wall_n) < cos_max:
+					var side := signf(wall_n.cross(nn))
+					nn = wall_n.rotated(side * deg_to_rad(STAIR_SKEW))
 				var t := Vector2(-nn.y, nn.x)
 				var g := 0.0
 				var count := 0

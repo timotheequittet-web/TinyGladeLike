@@ -58,6 +58,9 @@ func _run() -> void:
 		{"kind": "plants", "seed": 21, "style": JP, "points": [[-8, 0, -4]]},
 		{"kind": "plants", "seed": 27, "style": JP, "points": [[6, 0, 6]]},
 	]
+	# DIAG=1 : le chemin monte en biais (l'escalier doit suivre le chemin).
+	if OS.get_environment("DIAG") != "":
+		data[3]["points"] = [[13, 0, 30], [8, 0, 19], [2, 0, 8], [-3, 0, -4], [-6, 0, -16]]
 	for i in data.size():
 		data[i]["id"] = i + 1
 	site.from_data(data, false)
@@ -86,6 +89,8 @@ func _run() -> void:
 	]
 	if OS.get_environment("ONLY_Z") != "":
 		views = views.filter(func(v3: Array) -> bool: return String(v3[3]).begins_with("z_"))
+	if OS.get_environment("ONLY") != "":
+		views = views.filter(func(v3: Array) -> bool: return String(v3[3]) in OS.get_environment("ONLY").split(","))
 	for v2: Array in views:
 		cam.fov = v2[2]
 		cam.look_at_from_position(v2[0], v2[1])

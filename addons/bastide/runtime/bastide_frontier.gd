@@ -17,7 +17,7 @@ signal extended(center: Vector2, radius: float)
 @export var site: BastideBuildSite
 @export var camera: BastideOrbitCamera
 ## Rayon de la zone constructible de départ (m).
-@export var base_radius := 50.0
+@export var base_radius := 62.0
 ## Une structure à moins de cette distance du bord ouvre de nouvelles terres (m).
 @export var margin := 7.0
 ## Rayon d'une clairière ajoutée (m).

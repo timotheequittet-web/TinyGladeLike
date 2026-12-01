@@ -44,9 +44,9 @@ var _orbiting := false
 
 ## Promenade à hauteur d'homme.
 signal walking_changed(on: bool)
-@export var eye_height := 1.65
-@export var walk_speed := 3.2
-@export var run_speed := 7.0
+@export var eye_height := 1.5
+@export var walk_speed := 3.0
+@export var run_speed := 6.5
 @export var walk_fov := 68.0
 var walking := false
 var _walk_pos := Vector3.ZERO

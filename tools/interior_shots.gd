@@ -2,9 +2,13 @@ extends SceneTree
 ## Captures des intérieurs (outil de développement), sans simuler la marche : la
 ## caméra est posée à hauteur d'homme dans chaque silhouette (entrée, pièce,
 ## escalier, étage). Pour les vérifications, voir interior_play.gd.
-##   godot --path . -s tools/interior_shots.gd -- <dossier_sortie>
+##   godot --path . -s tools/interior_shots.gd -- <dossier_sortie> [heures, ex. 12,21.5] [maison,petite,…]
 
 var out_dir := "/tmp/shots"
+## Heures du cycle jour/nuit à capturer (vide : l'heure de la scène).
+var hours: Array = []
+## Silhouettes à capturer (vide : toutes).
+var only: Array = []
 var scene: Node
 var cam: BastideOrbitCamera
 var site: BastideBuildSite
@@ -14,6 +18,11 @@ func _init() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		out_dir = args[0]
+	if args.size() > 1:
+		for h in args[1].split(","):
+			hours.append(float(h))
+	if args.size() > 2:
+		only = Array(args[2].split(","))
 	_run.call_deferred()
 
 
@@ -54,7 +63,14 @@ func _run() -> void:
 		done[kind] = true
 		var tag: String = {BastideSilhouette.Kind.HOUSE: "maison", BastideSilhouette.Kind.SMALL: "petite",
 			BastideSilhouette.Kind.KURA: "kura", BastideSilhouette.Kind.TOWER: "tour"}.get(kind, "maison")
-		await _house(b, tag)
+		if not only.is_empty() and not only.has(tag):
+			continue
+		if hours.is_empty():
+			await _house(b, tag)
+		for h: float in hours:
+			_set_hour(h)
+			await _frames(6)
+			await _house(b, "%s_%sh" % [tag, str(h).replace(".", "_")])
 	quit(0)
 
 
@@ -112,6 +128,15 @@ func _house(b: BastideBuilding, tag: String) -> void:
 	_look(b, from2 + Vector3(0, lift + eye, 0), Vector3(rail.x, top.y + lift, rail.y))
 	await _shot("interieur_%s_tremie" % tag)
 	b.set_interior_active(false)
+
+
+func _set_hour(h: float) -> void:
+	var day := scene.get_node_or_null("JourNuit") as BastideDayNight
+	if day == null:
+		return
+	day.running = false
+	day.hour = h
+	day.set("_sky_hour", -100.0)
 
 
 func _look(b: BastideBuilding, from_local: Vector3, at_local: Vector3) -> void:

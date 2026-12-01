@@ -16,6 +16,9 @@ const INTERIOR_NAME := &"_BastideInterior"
 const BODY_NAME := &"_BastideInteriorBody"
 const LEAF_PREFIX := "_BastideDoorLeaf"
 const LIGHT_PREFIX := "_BastideInteriorLight"
+## Énergie des lampes et du foyer (la nuit, un peu plus : BastideGlow.night).
+const LAMP_ENERGY := 1.15
+const HEARTH_ENERGY := 1.3
 
 var building: BastideBuilding
 ## Voulu actif (le calcul peut être en cours).
@@ -33,6 +36,7 @@ var _lights: Array = []   # [OmniLight3D]
 var _doors: Array = []    # [Vector3 local, lift compris]
 var _open := 0.0
 var _lit := 0.0
+var _time := 0.0
 ## Ouverture forcée des portes (aperçu éditeur) ; < 0 : selon le promeneur.
 var force_open := -1.0
 
@@ -201,23 +205,35 @@ func _finish(gen: int, out: Array) -> void:
 	for d: Dictionary in ext.anchors.get("doors", []):
 		_doors.append((d["pos"] as Vector3) + Vector3(0.0, _lift, 0.0))
 	i = 0
+	var reach := float(inr.anchors.get("light_range", 7.0))
 	for p: Vector3 in inr.anchors.get("lights", PackedVector3Array()):
-		var l := OmniLight3D.new()
-		l.name = "%s%d" % [LIGHT_PREFIX, i]
-		l.position = p + Vector3(0.0, _lift, 0.0)
-		l.light_color = Color(1.0, 0.8, 0.58)
-		l.omni_range = 7.0
-		l.omni_attenuation = 0.9
-		l.light_energy = 0.0
-		l.shadow_enabled = false
-		l.visible = false
-		building.add_child(l, false, Node.INTERNAL_MODE_BACK)
-		_lights.append(l)
+		_add_light(i, p, Color(1.0, 0.78, 0.52), reach, LAMP_ENERGY, false)
+		i += 1
+	for p: Vector3 in inr.anchors.get("hearths", PackedVector3Array()):
+		_add_light(i, p, Color(1.0, 0.54, 0.26), 5.5, HEARTH_ENERGY, true)
 		i += 1
 	built = true
 	building._apply_look()
 	_place_leaves()
 	building.interior_ready.emit()
+
+
+## Lumière d'une lampe ou d'un foyer : sans ombre, éteinte tant qu'on est dehors.
+func _add_light(i: int, p: Vector3, color: Color, reach: float, energy: float, flicker: bool) -> void:
+	var l := OmniLight3D.new()
+	l.name = "%s%d" % [LIGHT_PREFIX, i]
+	l.position = p + Vector3(0.0, _lift, 0.0)
+	l.light_color = color
+	l.omni_range = reach
+	l.omni_attenuation = 0.75
+	l.light_energy = 0.0
+	l.light_specular = 0.3
+	l.shadow_enabled = false
+	l.visible = false
+	l.set_meta(&"energy", energy)
+	l.set_meta(&"flicker", flicker)
+	building.add_child(l, false, Node.INTERNAL_MODE_BACK)
+	_lights.append(l)
 
 
 func _restore() -> void:
@@ -267,9 +283,15 @@ func update(local: Vector3, delta: float) -> void:
 	var inside := layout != null and layout.contains(Vector2(local.x, local.z))
 	var goal := 1.0 if inside else 0.0
 	_lit = move_toward(_lit, goal, delta * 1.5)
+	_time += delta
+	var night := 1.0 + 0.3 * BastideGlow.night
 	for l: OmniLight3D in _lights:
 		l.visible = _lit > 0.01
-		l.light_energy = 0.55 * _lit
+		var e := float(l.get_meta(&"energy", 0.55)) * night * _lit
+		if l.get_meta(&"flicker", false):
+			# Foyer : la flamme vacille doucement (deux sinus, pas de bruit coûteux).
+			e *= 0.88 + 0.08 * sin(_time * 7.3 + l.position.x) + 0.05 * sin(_time * 12.1)
+		l.light_energy = e
 
 
 func _place_leaves() -> void:

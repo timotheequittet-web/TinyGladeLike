@@ -120,6 +120,18 @@ func _run() -> void:
 			walk_ok = false
 	_check(walk_ok, "la caméra va jusqu'à la maison lointaine")
 
+	print("Une maison dans la forêt du hameau")
+	site.apply_record(site.new_id(), _house([[-4, -34], [4, -34], [4, -28], [-4, -28]], 72), false)
+	await _wait(6.0)
+	var inside := 0
+	for b in scene.find_children("*", "BastideTreeBody", true, false):
+		var tb := b as BastideTreeBody
+		for id in tb.tree_count() + 400:
+			var p := tb.tree_position(id)
+			if p != Vector3.INF and Rect2(-4, -34, 8, 6).grow(0.3).has_point(Vector2(p.x, p.z)):
+				inside += 1
+	_check(inside == 0, "plus aucun arbre sous la maison (%d)" % inside)
+
 	print("Recharger le hameau")
 	var data := site.to_data()
 	var n2 := fr.spots.size()

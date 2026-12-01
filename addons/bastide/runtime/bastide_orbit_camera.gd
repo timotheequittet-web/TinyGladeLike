@@ -324,12 +324,20 @@ func _walk(delta: float) -> void:
 	var motion := _walk_vel * delta
 	var sub := maxi(1, ceili(motion.length() / 0.15))
 	for i in sub:
+		var before := _walk_pos
 		_walk_pos += _slide(_walk_pos, motion / sub)
 		var flat := Vector2(_walk_pos.x, _walk_pos.z)
 		var held := clamp_to_bounds(flat, 30.0)
 		if held != flat:
 			_walk_pos = Vector3(held.x, _walk_pos.y, held.y)
-		_foot_y = _floor_at(_walk_pos)
+		var y := _floor_at(_walk_pos)
+		# Pas de chute dans une trémie d'escalier ni du haut d'un mur : un vide de
+		# plus de 70 cm arrête le pas comme un garde-corps.
+		if y < _foot_y - MAX_DROP:
+			_walk_pos = before
+			_walk_vel *= 0.5
+			break
+		_foot_y = y
 	# Le regard suit en douceur, sans jamais traîner de plus de 25 cm.
 	_eye_y = lerpf(_eye_y, _foot_y, 1.0 - exp(-12.0 * delta))
 	_eye_y = clampf(_eye_y, _foot_y - 0.25, _foot_y + 0.25)
@@ -381,6 +389,9 @@ func _slide(from: Vector3, step: Vector3) -> Vector3:
 		# On garde la part du pas qui longe l'obstacle.
 		out = out - normal * out.dot(normal)
 	return out
+
+
+const MAX_DROP := 0.7
 
 
 ## Hauteur du sol sous le promeneur : on monte une marche (40 cm) mais pas un toit.

@@ -89,7 +89,7 @@ func _init() -> void:
 	cam.target = Vector3(0, 0, 0)
 	cam.distance = 70.0
 	cam.yaw_degrees = -25.0
-	cam.max_distance = 75.0
+	cam.max_distance = 120.0
 	cam.bounds_radius = 45.0
 	_add(root, cam)
 

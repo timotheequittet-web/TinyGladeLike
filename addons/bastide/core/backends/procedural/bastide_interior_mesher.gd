@@ -7,7 +7,7 @@ extends RefCounted
 ## Dessine : parquet en lames, entrée en contrebas et sa marche, face intérieure des
 ## murs percée des fenêtres (papier des shoji vu de dedans), poteaux et bandeaux de
 ## bois, dessous des planchers et solives, dessous du toit et chevrons, escaliers
-## fermés (hako-kaidan) et garde-corps. Collisions : planchers, rampe de chaque
+## fermés (hako-kaidan) et garde-corps ; lampes et foyer (BastideInteriorLighting). Collisions : planchers, rampe de chaque
 ## volée, coffre sous l'escalier, garde-corps, seuil de la porte.
 ##
 ## Rien de tout cela n'existe tant qu'on n'entre pas : voir BastideBuilding.set_interior_active.
@@ -42,19 +42,17 @@ static func build(il: BastideInteriorLayout, layout: BastideBuildingLayout, styl
 		for r: Array in lv.railings:
 			_railing(mb, result, r[0], r[1], lv.y, pal)
 
-	result.mesh = mb.commit({
+	var lighting := BastideInteriorLighting.build(mb, result, il, layout, pal, _plank_axis(il.inner))
+	var mats := {
 		ROLE_BODY: style.get_material(),
 		ROLE_WOOD: style.get_wood_material(),
 		ROLE_PAPER: style.get_paper_material(),
 		ROLE_GLASS: style.get_glass_material(),
 		ROLE_EARTH: style.get_earth_material(),
-	})
-	var lights := PackedVector3Array()
-	var c := BastidePolygon.centroid(il.inner)
-	for lv: BastideInteriorLayout.Level in il.levels:
-		var h := minf(2.0, ((lv.ceiling_y if is_finite(lv.ceiling_y) else lv.y + 2.6) - lv.y) * 0.8)
-		lights.append(Vector3(c.x, lv.y + h, c.y))
-	result.anchors = {"lights": lights}
+	}
+	mats.merge(BastideInteriorLighting.materials())
+	result.mesh = mb.commit(mats)
+	result.anchors = lighting
 	result.stats = {"triangles": mb.triangle_count, "levels": il.levels.size(), "flights": il.flights.size(),
 		"interior_us": Time.get_ticks_usec() - t0}
 	return result

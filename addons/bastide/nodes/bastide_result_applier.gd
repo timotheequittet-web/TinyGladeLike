@@ -25,7 +25,8 @@ static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool
 	mi.mesh = result.mesh
 	if result.mesh and result.mesh.has_meta(BastideDrape.CPU_ARRAYS):
 		result.mesh.remove_meta(BastideDrape.CPU_ARRAYS)  # plus utile : libère la copie
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if result.mesh_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_meta(&"mesh_shadow", result.mesh_shadow)
 	_apply_instances(host, result.instances)
 	if keep_collision:
 		return

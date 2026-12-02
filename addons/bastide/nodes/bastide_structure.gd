@@ -139,7 +139,7 @@ func _apply_look() -> void:
 			elif gi.has_meta(&"cast"):
 				gi.cast_shadow = gi.get_meta(&"cast")
 		else:
-			gi.cast_shadow = cast
+			gi.cast_shadow = cast if gi.get_meta(&"mesh_shadow", true) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Statistiques de la dernière génération (triangles, durée…).
@@ -323,6 +323,8 @@ func _start_build() -> void:
 	var job := _prepare_job()
 	var self_ref := weakref(self)
 	var drape := _pending_drape
+	# Pas de niveaux de détail pendant un geste (aperçu refait à chaque image).
+	var lods := not live_edit
 	_task_id = WorkerThreadPool.add_task(func() -> void:
 		var result := _timed(job)
 		# Pose sur le relief ici, sur le thread, quand le maillage est gardé côté
@@ -330,6 +332,10 @@ func _start_build() -> void:
 		if not drape.is_empty() and BastideDrape.cpu_ready(result):
 			_drape_now(result, drape)
 			result.stats["drape_thread"] = true
+			if lods:
+				var t1 := Time.get_ticks_usec()
+				if BastideMeshLod.apply(result):
+					result.stats["lod_ms"] = snappedf((Time.get_ticks_usec() - t1) / 1000.0, 0.1)
 		var me: Object = self_ref.get_ref()
 		if me:
 			me.call_deferred(&"_finish_build", result)
@@ -434,6 +440,7 @@ func _apply(result: BastideBuildResult) -> void:
 		last_anchors = {}
 		_notify_dependents()
 		return
+	BastideMeshLod.finish(result)
 	BastideResultApplier.apply(self, result, generate_collision, collision_layer, live_edit)
 	_apply_look()
 	last_stats = result.stats

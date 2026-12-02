@@ -272,6 +272,7 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 			result.add_box([p + Vector3(-0.3, 0, -0.3), p + Vector3(0.3, 0, -0.3), p + Vector3(0.3, 0, 0.3), p + Vector3(-0.3, 0, 0.3),
 				p + Vector3(-0.3, 1.6, -0.3), p + Vector3(0.3, 1.6, -0.3), p + Vector3(0.3, 1.6, 0.3), p + Vector3(-0.3, 1.6, 0.3)])
 	result.mesh = mb.commit(BastideGardenMesher.materials(style))
+	result.mesh_shadow = false
 	var lights := PackedVector3Array()
 	for l: Dictionary in pl["lanterns"]:
 		lights.append((l["pos"] as Vector3) + Vector3(0, 1.05, 0))

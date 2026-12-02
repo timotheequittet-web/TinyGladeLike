@@ -143,6 +143,16 @@ func _run() -> void:
 				aabb = b if first else aabb.merge(b)
 				first = false
 		print(id, " ", r.get("kind"), " noeud=", n != null, " stats=", n.last_stats if n else {}, " aabb=", aabb)
+	if OS.has_environment("STATS"):
+		_scene_stats(scene)
+		var lod_n := 0
+		var lod_ms := 0.0
+		for id in site.ids():
+			var nd := site.node_of(id)
+			if nd and nd.last_stats.has("lods"):
+				lod_n += 1
+				lod_ms += float(nd.last_stats.get("lod_ms", 0.0))
+		print("STATS niveaux de détail : %d structures, %.0f ms au total" % [lod_n, lod_ms])
 	if OS.has_environment("PERF"):
 		# Mesure : temps de script par image et reconstructions, scène construite.
 		var counts := {}
@@ -667,3 +677,53 @@ func _door_paths(site: BastideBuildSite, first_id: int) -> Array:
 			n += 1
 			break
 	return out
+
+
+## Compte ce qui coûte au GPU : objets, surfaces, triangles, lumières, particules,
+## instances de MultiMesh, rangés par catégorie (nom du premier ancêtre utile).
+func _scene_stats(root: Node) -> void:
+	var cat := {}
+	var add := func(k: String, field: String, v: int) -> void:
+		if not cat.has(k):
+			cat[k] = {"obj": 0, "surf": 0, "tri": 0, "light": 0, "part": 0, "mm": 0, "shadow": 0}
+		cat[k][field] += v
+	for nd in root.find_children("*", "", true, false):
+		var k := ""
+		var a: Node = nd
+		while a and a.get_parent() != root:
+			a = a.get_parent()
+		k = String(a.name) if a else "?"
+		if a and a.get_script() and str(a.get_script().resource_path).contains("build_site"):
+			# Un cran plus bas : le genre du record.
+			var b: Node = nd
+			while b and b.get_parent() != a:
+				b = b.get_parent()
+			k = "site/" + (b.get_class() if b else "?") + "/" + (String(b.get_script().get_global_name()) if b and b.get_script() else "")
+		if nd is MeshInstance3D and (nd as MeshInstance3D).mesh and (nd as MeshInstance3D).visible:
+			var m := (nd as MeshInstance3D).mesh
+			add.call(k, "obj", 1)
+			add.call(k, "surf", m.get_surface_count())
+			var t := 0
+			for si in m.get_surface_count():
+				var arr := m.surface_get_arrays(si)
+				var ix = arr[Mesh.ARRAY_INDEX]
+				t += (ix.size() if ix != null else (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
+			add.call(k, "tri", t)
+			if (nd as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+				add.call(k, "shadow", t)
+		elif nd is MultiMeshInstance3D and (nd as MultiMeshInstance3D).multimesh:
+			var mm := (nd as MultiMeshInstance3D).multimesh
+			add.call(k, "obj", 1)
+			add.call(k, "mm", mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count)
+			if mm.mesh:
+				add.call(k, "surf", mm.mesh.get_surface_count())
+		elif nd is Light3D and (nd as Light3D).visible:
+			add.call(k, "light", 1)
+			if (nd as Light3D).shadow_enabled:
+				add.call(k, "part", 1000)
+		elif nd is GPUParticles3D or nd is CPUParticles3D:
+			add.call(k, "part", 1)
+	var keys := cat.keys()
+	keys.sort_custom(func(x, y) -> bool: return cat[x]["tri"] > cat[y]["tri"])
+	for k in keys:
+		print("STATS ", k, " ", cat[k])

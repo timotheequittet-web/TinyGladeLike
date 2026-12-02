@@ -6,6 +6,9 @@ extends RefCounted
 
 ## Mesh visuel (une surface par rôle de matériau).
 var mesh: ArrayMesh
+## Le maillage porte-t-il ombre ? Non pour ce qui est plaqué au sol (chemins dallés) :
+## des centaines de milliers de triangles de moins dans chaque passe d'ombre.
+var mesh_shadow := true
 ## Triangles de collision simplifiés (3 sommets par triangle), indépendants du détail des pierres.
 var collision_faces := PackedVector3Array()
 ## Informations de debug : nombre de pierres, triangles, temps de génération…

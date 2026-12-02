@@ -218,10 +218,39 @@ func _process(_delta: float) -> void:
 	if _lod_timer <= 0.0 or nc != _near_cell or fc != _far_cell:
 		_lod_timer = 0.15
 		_update_lods(c)
+	_follow_mask(c)
 	if _mask_dirty:
 		_mask_dirty = false
 		_canvas.queue_redraw()
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## Le masque suit le centre de l'herbe (par pas de MASK_STEP m) : une grande ville
+## dépasse vite la zone de départ, et au-delà les routes se couvraient d'herbe.
+## L'herbe ne pousse qu'à far_radius du centre : une zone fixe autour suffit.
+const MASK_STEP := 8.0
+
+func _follow_mask(c: Vector3) -> void:
+	var half := mask_rect.size * 0.5
+	var pos := Vector2(roundf(c.x / MASK_STEP) * MASK_STEP, roundf(c.z / MASK_STEP) * MASK_STEP) - half
+	if pos.is_equal_approx(mask_rect.position):
+		return
+	mask_rect.position = pos
+	_mask_dirty = true
+	# Les shaders ne prennent la nouvelle zone qu'une fois le masque redessiné,
+	# sinon l'herbe clignoterait une image sur les routes.
+	var v := Vector4(pos.x, pos.y, mask_rect.size.x, mask_rect.size.y)
+	_apply_rect_after_draw(v)
+
+
+func _apply_rect_after_draw(v: Vector4) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree() or not Vector2(v.x, v.y).is_equal_approx(mask_rect.position):
+		return
+	for m: ShaderMaterial in [_near_mat, _far_mat]:
+		if m:
+			m.set_shader_parameter("mask_rect", v)
 
 
 ## Chaque tuile prend le plus petit maillage qui contient encore tous les brins que

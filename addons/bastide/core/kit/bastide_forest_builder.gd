@@ -29,7 +29,9 @@ const BASE_SCALE := {"cedre": 1.8, "chene": 1.5, "hetre": 1.5, "camphrier": 1.3,
 ## Rayon de couronne relatif à la hauteur (espacement).
 const CROWN := {"cedre": 0.17, "chene": 0.3, "hetre": 0.28, "camphrier": 0.3, "momiji": 0.36, "sakura": 0.42, "matsu": 0.36}
 ## Taille de case des groupes d'instances : chaque groupe s'efface selon sa propre distance.
-const CHUNK := 48.0
+const CHUNK := 64.0
+const SIZE_STEP := 0.25
+const VARIANTS := 3
 const NEAR_CROWN := 75.0      # au-delà : couronnes lointaines (peu de grandes cartes)
 const SHADOW_RANGE := 160.0
 const PLANT_RANGE := 55.0
@@ -100,7 +102,10 @@ static func plan(points: PackedVector3Array, seed: int, kind: int, tree_scale: f
 				break
 		if not ok:
 			continue
-		trees.append({"species": species, "variant": int(BastideRng.unit(k + 5) * 8.0), "size": size,
+		# Trois modèles par bois (choisis par la seed) au lieu de huit : chaque modèle
+		# est un groupe d'instances, donc un appel de dessin par partie de l'arbre.
+		var variant := posmod(seed, 8) + int(BastideRng.unit(k + 5) * VARIANTS) * 3
+		trees.append({"species": species, "variant": variant, "size": size,
 			"pos": Vector3(q.x, y, q.y), "rot": BastideRng.unit(k + 6) * TAU,
 			"jitter": lerpf(0.94, 1.06, BastideRng.unit(k + 7)), "spacing": spacing, "crown_r": crown_r, "trunk_r": trunk_r})
 	# Sous-bois.
@@ -198,11 +203,15 @@ static func build(points: PackedVector3Array, seed: int, kind: int, tree_scale: 
 	var cards := 0
 	for t: Dictionary in trees:
 		var sp: String = t["species"]
-		var near := BastideKitNature.tree(sp, t["variant"], t["size"])
-		var far := BastideKitNature.tree(sp, t["variant"], t["size"], true)
-		var xf := Transform3D(Basis(Vector3.UP, t["rot"]).scaled(Vector3.ONE * float(t["jitter"])), t["pos"])
+		# Tailles par crans de SIZE_STEP (le reste passe dans l'échelle) : moins de
+		# maillages différents, donc des groupes d'instances plus gros et bien moins
+		# d'appels de dessin dans une grande ville.
+		var sz := maxf(snappedf(float(t["size"]), SIZE_STEP), SIZE_STEP)
+		var near := BastideKitNature.tree(sp, t["variant"], sz)
+		var far := BastideKitNature.tree(sp, t["variant"], sz, true)
+		var xf := Transform3D(Basis(Vector3.UP, t["rot"]).scaled(Vector3.ONE * float(t["jitter"]) * float(t["size"]) / sz), t["pos"])
 		var ck := _chunk(t["pos"])
-		var id := "%s/%d/%.1f@%d,%d" % [sp, int(t["variant"]), float(t["size"]), ck.x, ck.y]
+		var id := "%s/%d/%.2f@%d,%d" % [sp, int(t["variant"]), sz, ck.x, ck.y]
 		cur["parts"] = []
 		add.call("trunk/" + id, near["trunk"], bark, xf, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 0.0, 0.0)
 		add.call("crown/" + id, near["crown"], near["crown_mat"], xf, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, 0.0, NEAR_CROWN)
@@ -211,7 +220,7 @@ static func build(points: PackedVector3Array, seed: int, kind: int, tree_scale: 
 		if near["crown"]:
 			cards += (near["crown"] as ArrayMesh).surface_get_array_len(0) / 4
 		if with_collision:
-			result.add_trunk(t["pos"], float(near["trunk_r"]) * float(t["jitter"]), TRUNK_COLLISION_H, cur["parts"])
+			result.add_trunk(t["pos"], float(near["trunk_r"]) * float(t["jitter"]) * float(t["size"]) / sz, TRUNK_COLLISION_H, cur["parts"])
 	for p: Dictionary in plants:
 		var type: String = p["type"]
 		var m: Mesh = null

@@ -783,7 +783,8 @@ static func _gatehouse(mb: BastideMeshBuilder, col: BastideBuildResult, layout: 
 			for q in [[f0 - 0.004, radius], [f1 + 0.004, radius], [f1 + 0.004, r1], [f0 - 0.004, r1]]:
 				pts.append(_gate_point(g, cos(float(q[0])) * float(q[1]), v, spring + sin(float(q[0])) * float(q[1])))
 		var c := ws.quoin_color.darkened(0.02 + BastideRng.randf_at(layout.seed, "porte_vous", gi * 64 + i) * 0.08)
-		mb.add_block(ROLE_BODY, [pts[0], pts[1], pts[5], pts[4], pts[3], pts[2], pts[6], pts[7]], 0.03, 0.01, c, mortar)
+		# Le dessous (intrados) se voit depuis le passage : il est dessiné.
+		mb.add_block(ROLE_BODY, [pts[0], pts[1], pts[5], pts[4], pts[3], pts[2], pts[6], pts[7]], 0.03, 0.01, c, mortar, true)
 	# Maçonnerie au-dessus de la voûte jusqu'au chemin de ronde (tympan plein),
 	# découpée en tranches qui suivent l'arc.
 	var body_top := layout.height + 1.4

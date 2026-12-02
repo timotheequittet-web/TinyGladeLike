@@ -109,6 +109,17 @@ static func _along(out: Array, pts: PackedVector3Array, closed: bool, r: RandomN
 ## Tirage par case de `cell` m : stable quand le centre bouge.
 static func meadow(ctx: BastideGardenContext, center: Vector2, radius: float, seed: int, density := 1.0, cell := 2.5) -> Array:
 	var out: Array = []
+	# Seules les structures qui touchent le disque comptent : une grande ville en a
+	# des centaines, chaque touffe les passerait toutes en revue.
+	var area := Rect2(center - Vector2(radius, radius), Vector2(radius, radius) * 2.0).grow(1.0)
+	var near := BastideGardenContext.new()
+	near.houses = _touching(ctx.houses, area)
+	near.terraces = _touching(ctx.terraces, area)
+	near.ponds = _touching(ctx.ponds, area)
+	near.farms = _touching(ctx.farms, area)
+	near.paths = _touching(ctx.paths, area)
+	near.walls = _touching(ctx.walls, area)
+	ctx = near
 	var c0 := Vector2i(floori((center.x - radius) / cell), floori((center.y - radius) / cell))
 	var c1 := Vector2i(floori((center.x + radius) / cell), floori((center.y + radius) / cell))
 	for cx in range(c0.x, c1.x + 1):
@@ -139,16 +150,16 @@ static func meadow(ctx: BastideGardenContext, center: Vector2, radius: float, se
 ## chemin qui les porte, mais pas sur celles d'un autre ni au milieu).
 static func _free(ctx: BastideGardenContext, p: Vector2, own_path: int, overflow: bool) -> bool:
 	for h: Dictionary in ctx.houses:
-		if _near_poly(h["footprint"], p, 0.35):
+		if _in_rect(h, p, 0.35) and _near_poly(h["footprint"], p, 0.35):
 			return false
 	for t: Dictionary in ctx.terraces:
-		if _near_poly(t["footprint"], p, 0.2):
+		if _in_rect(t, p, 0.2) and _near_poly(t["footprint"], p, 0.2):
 			return false
 	for t: Dictionary in ctx.ponds:
-		if _near_poly(t["footprint"], p, 0.4):
+		if _in_rect(t, p, 0.4) and _near_poly(t["footprint"], p, 0.4):
 			return false
 	for t: Dictionary in ctx.farms:
-		if _near_poly(t["footprint"], p, 0.3):
+		if _in_rect(t, p, 0.3) and _near_poly(t["footprint"], p, 0.3):
 			return false
 	for i in ctx.paths.size():
 		var e: Dictionary = ctx.paths[i]
@@ -158,13 +169,71 @@ static func _free(ctx: BastideGardenContext, p: Vector2, own_path: int, overflow
 			keep = half + 0.45
 		elif i != own_path:
 			keep = half + 0.1
-		if _dist_line(e["points"], false, p) < keep:
+		if _in_rect(e, p, keep) and dist_near(e, false, p, keep) < keep:
 			return false
 	if own_path == -2:
 		for e: Dictionary in ctx.walls:
-			if _dist_line(e["points"], bool(e.get("closed", false)), p) < float(e.get("thickness", 0.6)) * 0.5 + 0.5:
+			var keep := float(e.get("thickness", 0.6)) * 0.5 + 0.5
+			if _in_rect(e, p, keep) and dist_near(e, bool(e.get("closed", false)), p, keep) < keep:
 				return false
 	return true
+
+
+static func _touching(list: Array, area: Rect2) -> Array:
+	var out: Array = []
+	for e: Dictionary in list:
+		var r: Variant = e.get("rect")
+		if r == null or (r as Rect2).intersects(area):
+			out.append(e)
+	return out
+
+
+static func _in_rect(e: Dictionary, p: Vector2, margin: float) -> bool:
+	var r: Variant = e.get("rect")
+	return r == null or (r as Rect2).grow(margin).has_point(p)
+
+
+## Taille des cases de la grille de segments (m).
+const SEG_CELL := 6.0
+
+
+## Distance de `p` à la polyligne d'une entrée du contexte, exacte jusqu'à `cap`
+## (au-delà : une valeur > cap). Une grille de segments est gardée dans l'entrée :
+## une grande ville a des murs et des chemins de centaines de mètres, et le décor
+## pose des milliers de plantes.
+static func dist_near(e: Dictionary, closed: bool, p: Vector2, cap: float) -> float:
+	var pts: PackedVector3Array = e["points"]
+	var n := pts.size()
+	if n < 24:
+		return _dist_line(pts, closed, p)
+	var grid: Dictionary = e.get("_seg_grid", {})
+	if grid.is_empty():
+		var segs := n if closed else n - 1
+		for i in segs:
+			var a := Vector2(pts[i].x, pts[i].z)
+			var b := Vector2(pts[(i + 1) % n].x, pts[(i + 1) % n].z)
+			var c0 := Vector2i(floori(minf(a.x, b.x) / SEG_CELL), floori(minf(a.y, b.y) / SEG_CELL))
+			var c1 := Vector2i(floori(maxf(a.x, b.x) / SEG_CELL), floori(maxf(a.y, b.y) / SEG_CELL))
+			for cx in range(c0.x, c1.x + 1):
+				for cz in range(c0.y, c1.y + 1):
+					var k := Vector2i(cx, cz)
+					var lst: PackedInt32Array = grid.get(k, PackedInt32Array())
+					lst.append(i)
+					grid[k] = lst
+		e["_seg_grid"] = grid
+	var ring := ceili(cap / SEG_CELL)
+	var cp := Vector2i(floori(p.x / SEG_CELL), floori(p.y / SEG_CELL))
+	var best := INF
+	for cx in range(cp.x - ring, cp.x + ring + 1):
+		for cz in range(cp.y - ring, cp.y + ring + 1):
+			var lst: Variant = grid.get(Vector2i(cx, cz))
+			if lst == null:
+				continue
+			for i: int in lst:
+				var a := Vector2(pts[i].x, pts[i].z)
+				var b := Vector2(pts[(i + 1) % n].x, pts[(i + 1) % n].z)
+				best = minf(best, Geometry2D.get_closest_point_to_segment(p, a, b).distance_to(p))
+	return best if best <= cap else maxf(best, cap + 1.0)
 
 
 ## Au-delà de ce dénivelé (m) entre les coins d'une case du relief, la case est
@@ -188,11 +257,15 @@ static func ground(ctx: BastideGardenContext, field: BastideHeightField, p: Vect
 			if not bool(e.get("plateau", false)) or not (e["rect"] as Rect2).grow(4.0).has_point(p):
 				continue
 			var pts: PackedVector3Array = e["points"]
-			var poly := PackedVector2Array()
-			for q in pts:
-				poly.append(Vector2(q.x, q.z))
+			# Contour 2D gardé dans l'entrée (le contexte est mis en cache par le chantier).
+			var poly: PackedVector2Array = e.get("_poly2", PackedVector2Array())
+			if poly.is_empty():
+				for q in pts:
+					poly.append(Vector2(q.x, q.z))
+				e["_poly2"] = poly
 			var lv := float(e.get("level", 0.0))
-			var d := _dist_line(pts, true, p)
+			var d := dist_near(e, true, p, maxf(BastidePlateauShape.BATTER * maxf(lv - field.min_corner(w.x, w.z), 0.0) + 0.35,
+					maxf(BastidePlateauShape.THICK + 0.15, field.cell * 2.0)))
 			if Geometry2D.is_point_in_polygon(p, poly):
 				# Couronnement et dalles du haut du mur : pas de terre.
 				if d < BastidePlateauShape.THICK + 0.15:

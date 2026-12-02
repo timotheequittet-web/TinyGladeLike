@@ -61,66 +61,7 @@ func _run() -> void:
 		site.clear(false)
 	var terrain := BastideTerrain.find(site)
 	var g := terrain.base_field.height(0, 0)
-	var data := [
-		# --- CAPITALE : cinq paliers de 7 m adossés, une grande avenue de 6 m -------
-		{"kind": "plateau", "seed": 4, "style": JP, "closed": true, "level": g + 7.0,
-			"points": [[-70, 0, -95], [70, 0, -95], [72, 0, 4], [40, 0, 10], [-40, 0, 11], [-71, 0, 5]]},
-		{"kind": "plateau", "seed": 5, "style": JP, "closed": true, "level": g + 14.0,
-			"points": [[-56, 0, -95], [55, 0, -95], [54, 0, -20], [30, 0, -15], [-30, 0, -15], [-55, 0, -19]]},
-		{"kind": "plateau", "seed": 6, "style": JP, "closed": true, "level": g + 21.0,
-			"points": [[-41, 0, -95], [40, 0, -95], [40, 0, -38], [-40, 0, -38]]},
-		{"kind": "plateau", "seed": 8, "style": JP, "closed": true, "level": g + 28.0,
-			"points": [[-27, 0, -95], [26, 0, -95], [26, 0, -58], [-26, 0, -58]]},
-		{"kind": "plateau", "seed": 9, "style": JP, "closed": true, "level": g + 34.0,
-			"points": [[-16, 0, -95], [16, 0, -95], [16, 0, -74], [-16, 0, -74]]},
-		# Grande avenue : de la plaine au sommet, un escalier monumental à chaque palier.
-		{"kind": "path", "seed": 7, "style": JP, "width": 6.0,
-			"points": [[0, 0, 62], [0, 0, 44], [0, 0, 26], [0, 0, 8], [0, 0, -10], [0, 0, -30], [0, 0, -50], [0, 0, -68], [0, 0, -84]]},
-		# Rempart massif (11 m) en avant de la cité, avec ses flancs.
-		{"kind": "wall", "seed": 3, "style": MED, "closed": false, "height": 11.0,
-			"points": [[-84, 0, -70], [-86, 0, 20], [-50, 0, 40], [0, 0, 44], [50, 0, 40], [86, 0, 20], [84, 0, -70]]},
-		# Palais au sommet, tours et grandes maisons sur chaque palier.
-		{"kind": "house", "seed": 7, "style": JP, "floors": 3, "door": 0, "shape": 1, "points": [[-12, 0, -92], [12, 0, -92], [12, 0, -80], [-12, 0, -80]]},
-		{"kind": "house", "seed": 81, "style": JP, "floors": 5, "shape": 4, "points": [[-24, 0, -92], [-18, 0, -92], [-18, 0, -86], [-24, 0, -86]]},
-		{"kind": "house", "seed": 82, "style": JP, "floors": 5, "shape": 4, "points": [[18, 0, -92], [24, 0, -92], [24, 0, -86], [18, 0, -86]]},
-		{"kind": "house", "seed": 52, "style": JP, "floors": 3, "shape": 1, "points": [[-36, 0, -80], [-20, 0, -80], [-20, 0, -68], [-36, 0, -68]]},
-		{"kind": "house", "seed": 53, "style": JP, "floors": 3, "shape": 1, "points": [[20, 0, -80], [36, 0, -80], [36, 0, -68], [20, 0, -80]]},
-		{"kind": "house", "seed": 54, "style": JP, "floors": 2, "shape": 1, "points": [[-34, 0, -54], [-18, 0, -54], [-18, 0, -43], [-34, 0, -43]]},
-		{"kind": "house", "seed": 55, "style": JP, "floors": 2, "shape": 1, "points": [[18, 0, -54], [34, 0, -54], [34, 0, -43], [18, 0, -43]]},
-		{"kind": "house", "seed": 56, "style": JP, "floors": 4, "shape": 4, "points": [[-50, 0, -60], [-43, 0, -60], [-43, 0, -53], [-50, 0, -53]]},
-		{"kind": "house", "seed": 57, "style": JP, "floors": 4, "shape": 4, "points": [[43, 0, -60], [50, 0, -60], [50, 0, -53], [43, 0, -53]]},
-		{"kind": "house", "seed": 31, "style": JP, "floors": 2, "shape": 1, "points": [[-48, 0, -36], [-30, 0, -36], [-30, 0, -25], [-48, 0, -25]]},
-		{"kind": "house", "seed": 44, "style": JP, "floors": 2, "shape": 1, "points": [[30, 0, -36], [48, 0, -36], [48, 0, -25], [30, 0, -36]]},
-		{"kind": "house", "seed": 61, "style": JP, "floors": 2, "points": [[-60, 0, -12], [-46, 0, -12], [-46, 0, -2], [-60, 0, -2]]},
-		{"kind": "house", "seed": 62, "style": JP, "floors": 2, "points": [[-36, 0, -10], [-22, 0, -10], [-22, 0, 0], [-36, 0, 0]]},
-		{"kind": "house", "seed": 63, "style": JP, "floors": 2, "points": [[22, 0, -10], [36, 0, -10], [36, 0, 0], [22, 0, 0]]},
-		{"kind": "house", "seed": 64, "style": JP, "floors": 2, "points": [[46, 0, -12], [60, 0, -12], [60, 0, -2], [46, 0, -2]]},
-		{"kind": "house", "seed": 65, "style": JP, "floors": 4, "shape": 4, "points": [[-68, 0, -4], [-62, 0, -4], [-62, 0, 2], [-68, 0, 2]]},
-		{"kind": "house", "seed": 66, "style": JP, "floors": 4, "shape": 4, "points": [[62, 0, -4], [68, 0, -4], [68, 0, 2], [62, 0, 2]]},
-		# Statues : gardiens de part et d'autre des grands escaliers, un colosse au sommet.
-		{"kind": "statue", "seed": 1, "style": JP, "height": 12.0, "points": [[-10, 0, 27], [-10, 0, 40]]},
-		{"kind": "statue", "seed": 2, "style": JP, "height": 12.0, "points": [[10, 0, 27], [10, 0, 40]]},
-		{"kind": "statue", "seed": 3, "style": JP, "height": 9.0, "points": [[-9, 0, 1], [-9, 0, 14]]},
-		{"kind": "statue", "seed": 4, "style": JP, "height": 9.0, "points": [[9, 0, 1], [9, 0, 14]]},
-		{"kind": "statue", "seed": 5, "style": JP, "height": 20.0, "points": [[0, 0, -64], [0, 0, -40]]},
-		# Forêts autour de la cité.
-		{"kind": "forest", "seed": 70, "style": JP, "forest_kind": 3,
-			"points": [[-130, 0, -90], [-92, 0, -90], [-92, 0, 30], [-130, 0, 30]]},
-		{"kind": "forest", "seed": 71, "style": JP, "forest_kind": 5,
-			"points": [[92, 0, -90], [130, 0, -90], [130, 0, 30], [92, 0, 30]]},
-		# --- HAMEAU PAYSAN dans la plaine, devant : quatre petites maisons, rizière ---
-		{"kind": "path", "seed": 90, "style": JP, "points": [[-40, 0, 112], [-26, 0, 104], [-10, 0, 90], [0, 0, 72], [0, 0, 62]]},
-		{"kind": "house", "seed": 91, "style": JP, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
-		{"kind": "house", "seed": 92, "style": JP, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
-		{"kind": "house", "seed": 93, "style": JP, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
-		{"kind": "house", "seed": 94, "style": JP, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
-		{"kind": "farm", "seed": 95, "style": JP, "closed": true, "farm_kind": 1,
-			"points": [[-6, 0, 96], [16, 0, 96], [16, 0, 116], [-6, 0, 116]]},
-		{"kind": "fence", "seed": 96, "style": JP, "variant": 1, "closed": false,
-			"points": [[-50, 0, 92], [-38, 0, 88], [-26, 0, 86]]},
-		{"kind": "plants", "seed": 97, "style": JP, "points": [[-28, 0, 98]]},
-		{"kind": "plants", "seed": 98, "style": JP, "points": [[-48, 0, 98]]},
-	]
+	var data := _capital_records(g)
 	if OS.get_environment("KEEP") != "":
 		var keep := OS.get_environment("KEEP").split(",")
 		var kept := []
@@ -153,6 +94,21 @@ func _run() -> void:
 			print("attente ", (Time.get_ticks_msec() - t0) / 1000.0, " s, en cours : ", pend)
 		await process_frame
 	print("construit en ", (Time.get_ticks_msec() - t0) / 1000.0, " s")
+	# Les portes sont connues : un petit chemin de chaque seuil à sa rue.
+	var branches := _door_paths(site, 1000 + data.size())
+	for b: Dictionary in branches:
+		site.apply_record(int(b["id"]), b)
+	print("chemins de porte : ", branches.size())
+	var tb := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - tb < 60000:
+		var ok2 := true
+		for id in site.ids():
+			var n2 := site.node_of(id)
+			if n2 == null or n2.last_stats.is_empty() or n2.is_rebuild_pending():
+				ok2 = false
+		if ok2:
+			break
+		await process_frame
 	for i in int(OS.get_environment("SETTLE")) if OS.has_environment("SETTLE") else 120:
 		await process_frame
 	if OS.has_environment("REBUILD"):
@@ -173,6 +129,76 @@ func _run() -> void:
 				aabb = b if first else aabb.merge(b)
 				first = false
 		print(id, " ", r.get("kind"), " noeud=", n != null, " stats=", n.last_stats if n else {}, " aabb=", aabb)
+	if OS.has_environment("PERF"):
+		# Mesure : temps de script par image et reconstructions, scène construite.
+		var counts := {}
+		for id in site.ids():
+			var nd := site.node_of(id)
+			if nd:
+				nd.rebuilt.connect(func(_st: Dictionary) -> void:
+					var kk := String(site.get_record(id).get("kind", "?"))
+					counts[kk] = int(counts.get(kk, 0)) + 1)
+		cam.set_process(true)
+		day.running = true
+		BastideWildEdge.PROF.clear()
+		var worst := 0.0
+		var sum := 0.0
+		var spikes := 0
+		var frames := int(OS.get_environment("PERF"))
+		var orbit := cam as BastideOrbitCamera
+		var route := [Vector3(0, g, 60), Vector3(-30, g + 7, 0), Vector3(30, g + 14, -30), Vector3(0, g + 34, -85), Vector3(-25, g, 100)]
+		var off_names := ["", "Herbe", "Vie", "Habillage", "Graphismes", "Lisiere", "JourNuit", "Ambiance", "Decor", "Outil", "Camera"]
+		var per := {}
+		var split := {}
+		var split_nodes: Array = []
+		for i in frames:
+			if i % 60 == 0 and orbit:
+				orbit.glide_to(route[(i / 60) % route.size()], 40.0 + 30.0 * ((i / 60) % 3), 30.0 * (i / 60))
+			var slot := (i * off_names.size()) / frames
+			var off_name: String = off_names[slot]
+			if OS.has_environment("PERF_OFF"):
+				off_name = OS.get_environment("PERF_OFF")
+			for nm: String in off_names + [off_name]:
+				var nn := scene.get_node_or_null(nm)
+				if nm != "" and nn:
+					nn.process_mode = Node.PROCESS_MODE_DISABLED if nm in off_name.split(",") else Node.PROCESS_MODE_INHERIT
+			if OS.has_environment("PERF_SPLIT"):
+				# Chaque nœud appelé à la main, chronométré (les nœuds restent désactivés).
+				if split_nodes.is_empty():
+					for nd in [scene] + scene.find_children("*", "", true, false):
+						if nd.get_script() != null and (nd.is_processing() or nd.is_physics_processing()) and nd.has_method("_process") and nd != cam:
+							split_nodes.append(nd)
+					print("PERF nœuds à _process : ", split_nodes.size())
+				for nn: Node in split_nodes:
+					var nm := String(nn.get_path()).trim_prefix(String(scene.get_path()))
+					nn.process_mode = Node.PROCESS_MODE_DISABLED
+					var tq := Time.get_ticks_usec()
+					nn.call("_process", 1.0 / 60.0)
+					split[nm] = int(split.get(nm, 0)) + Time.get_ticks_usec() - tq
+			await process_frame
+			var ms := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+			per[off_name] = (per.get(off_name, []) as Array) + [ms]
+			sum += ms
+			worst = maxf(worst, ms)
+			if ms > 16.0:
+				spikes += 1
+		print("PERF process moyen %.2f ms, pire %.1f ms, images > 16 ms : %d / %d" % [sum / frames, worst, spikes, frames])
+		print("PERF reconstructions pendant la mesure : ", counts)
+		print("PERF lisière (µs cumulées) : ", BastideWildEdge.PROF)
+		var keys := split.keys()
+		keys.sort_custom(func(a2: String, b2: String) -> bool: return split[a2] > split[b2])
+		for nm: String in keys.slice(0, 12):
+			print("PERF nœud %s : %.2f ms par image" % [nm, split[nm] / 1000.0 / frames])
+		for k: String in per:
+			var arr: Array = per[k]
+			var tot := 0.0
+			var mx := 0.0
+			for v: float in arr:
+				tot += v
+				mx = maxf(mx, v)
+			print("PERF sans '%s' : moyenne %.2f ms, pire %.1f ms" % [k, tot / arr.size(), mx])
+		quit()
+		return
 	if explore:
 		cam.set_process(true)
 		cam.look_at_from_position(Vector3(40, g + 45, 130), Vector3(0, g + 12, -20))
@@ -202,3 +228,141 @@ func _run() -> void:
 		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(v2[3] + ".png"))
 		print("capture ", v2[3])
 	quit()
+
+
+## Maison rectangulaire, porte côté +z (façade 2 : points dans cet ordre).
+func _house(seed: int, x0: float, z0: float, x1: float, z1: float, floors := 2, shape := 1, door := 2) -> Dictionary:
+	return {"kind": "house", "seed": seed, "style": JP, "floors": floors, "shape": shape, "door": door,
+		"points": [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]]}
+
+
+## Rangée de maisons le long d'une rue (portes vers la rue, au sud), symétrique.
+func _row(out: Array, seed: int, xs: Array, z0: float, z1: float, floors := 2) -> void:
+	for i in xs.size():
+		var a: Vector2 = xs[i]
+		var sh := 1 if (a.y - a.x) >= 11.0 else 0
+		out.append(_house(seed + i * 2, a.x, z0, a.y, z1, floors, sh))
+		out.append(_house(seed + i * 2 + 1, -a.y, z0, -a.x, z1, floors, sh))
+
+
+## La capitale (cinq paliers, rues, maisons, jardins, champs) et le hameau paysan.
+## Chaque maison a sa porte sur une rue ; les petits chemins jusqu'aux seuils sont
+## ajoutés après la construction (voir _door_paths), quand les portes sont connues.
+func _capital_records(g: float) -> Array:
+	var d: Array = [
+		# --- Paliers ------------------------------------------------------------
+		{"kind": "plateau", "seed": 4, "style": JP, "closed": true, "level": g + 7.0,
+			"points": [[-70, 0, -95], [70, 0, -95], [72, 0, 4], [40, 0, 10], [-40, 0, 11], [-71, 0, 5]]},
+		{"kind": "plateau", "seed": 5, "style": JP, "closed": true, "level": g + 14.0,
+			"points": [[-56, 0, -95], [55, 0, -95], [54, 0, -20], [30, 0, -15], [-30, 0, -15], [-55, 0, -19]]},
+		{"kind": "plateau", "seed": 6, "style": JP, "closed": true, "level": g + 21.0,
+			"points": [[-41, 0, -95], [40, 0, -95], [40, 0, -38], [-40, 0, -38]]},
+		{"kind": "plateau", "seed": 8, "style": JP, "closed": true, "level": g + 28.0,
+			"points": [[-27, 0, -95], [26, 0, -95], [26, 0, -58], [-26, 0, -58]]},
+		{"kind": "plateau", "seed": 9, "style": JP, "closed": true, "level": g + 34.0,
+			"points": [[-16, 0, -95], [16, 0, -95], [16, 0, -78], [-16, 0, -78]]},
+		# --- Grande avenue droite : un escalier monumental à chaque palier --------
+		{"kind": "path", "seed": 7, "style": JP, "width": 6.0,
+			"points": [[0, 0, 70], [0, 0, 50], [0, 0, 30], [0, 0, 10], [0, 0, -10], [0, 0, -30], [0, 0, -50], [0, 0, -70], [0, 0, -84]]},
+		# --- Rues de chaque palier, parallèles au front, qui croisent l'avenue ----
+		{"kind": "path", "seed": 101, "style": JP, "width": 3.0, "points": [[-64, 0, 4.5], [-30, 0, 4.5], [0, 0, 4.5], [30, 0, 4.5], [64, 0, 4.5]]},
+		{"kind": "path", "seed": 102, "style": JP, "width": 3.0, "points": [[-46, 0, -20.5], [-20, 0, -20.5], [0, 0, -20.5], [20, 0, -20.5], [46, 0, -20.5]]},
+		{"kind": "path", "seed": 103, "style": JP, "width": 3.0, "points": [[-36, 0, -43.5], [-16, 0, -43.5], [0, 0, -43.5], [16, 0, -43.5], [36, 0, -43.5]]},
+		# --- Rempart de 11 m (porterie et tours automatiques) ----------------------
+		{"kind": "wall", "seed": 3, "style": MED, "closed": false, "height": 11.0,
+			"points": [[-84, 0, -70], [-86, 0, 20], [-50, 0, 44], [0, 0, 46], [50, 0, 44], [86, 0, 20], [84, 0, -70]]},
+		# --- Palais au sommet, tours d'angle du palier 4 ------------------------------
+		_house(7, -11, -93, 11, -82, 3, 1),
+		_house(81, -25, -93, -18, -86, 5, 4),
+		_house(82, 18, -93, 25, -86, 5, 4),
+		# --- Colosses de part et d'autre du dernier escalier (palier 4) ---------------
+		{"kind": "statue", "seed": 5, "style": JP, "height": 16.0, "points": [[-15, 0, -67], [-15, 0, -50]]},
+		{"kind": "statue", "seed": 6, "style": JP, "height": 16.0, "points": [[15, 0, -67], [15, 0, -50]]},
+		# --- Gardiens au pied des escaliers ---------------------------------------
+		{"kind": "statue", "seed": 1, "style": JP, "height": 12.0, "points": [[-11, 0, 31], [-11, 0, 44]]},
+		{"kind": "statue", "seed": 2, "style": JP, "height": 12.0, "points": [[11, 0, 31], [11, 0, 44]]},
+		{"kind": "statue", "seed": 3, "style": JP, "height": 8.0, "points": [[-8.5, 0, -1], [-8.5, 0, 10]]},
+		{"kind": "statue", "seed": 4, "style": JP, "height": 8.0, "points": [[8.5, 0, -1], [8.5, 0, 10]]},
+		# --- Jardins et champs dans l'enceinte --------------------------------------
+		# Palier 1, flanc gauche : jardin d'eau ; flanc droit : champ de thé.
+		{"kind": "pond", "seed": 110, "style": JP, "closed": true, "pond_kind": 0,
+			"points": [[-68, 0, -60], [-58, 0, -62], [-57, 0, -40], [-67, 0, -36]]},
+		{"kind": "plants", "seed": 111, "style": JP, "points": [[-63, 0, -30]]},
+		{"kind": "farm", "seed": 112, "style": JP, "closed": true, "farm_kind": 2,
+			"points": [[58, 0, -88], [68, 0, -88], [68, 0, -30], [58, 0, -30]]},
+		# Palier 2, flancs : potager et bassin.
+		{"kind": "farm", "seed": 113, "style": JP, "closed": true, "farm_kind": 0,
+			"points": [[-53, 0, -88], [-43, 0, -88], [-43, 0, -50], [-53, 0, -50]]},
+		{"kind": "pond", "seed": 114, "style": JP, "closed": true, "pond_kind": 0,
+			"points": [[43, 0, -80], [52, 0, -82], [52, 0, -60], [44, 0, -58]]},
+		# Palier 3, flancs : petits jardins d'érables.
+		{"kind": "plants", "seed": 115, "style": JP, "points": [[-33, 0, -70], [-33, 0, -82]]},
+		{"kind": "plants", "seed": 116, "style": JP, "points": [[33, 0, -70], [33, 0, -82]]},
+		# --- Hors les murs : rizières et thé entre la plaine et le rempart -----------
+		{"kind": "farm", "seed": 120, "style": JP, "closed": true, "farm_kind": 1,
+			"points": [[14, 0, 58], [44, 0, 56], [46, 0, 84], [16, 0, 86]]},
+		{"kind": "farm", "seed": 121, "style": JP, "closed": true, "farm_kind": 2,
+			"points": [[-60, 0, 54], [-34, 0, 56], [-36, 0, 78], [-62, 0, 76]]},
+		{"kind": "pond", "seed": 122, "style": JP, "closed": true, "pond_kind": 2,
+			"points": [[22, 0, 96], [32, 0, 94], [34, 0, 104], [24, 0, 106]]},
+		# --- Forêts autour ----------------------------------------------------------
+		{"kind": "forest", "seed": 70, "style": JP, "forest_kind": 3,
+			"points": [[-130, 0, -90], [-92, 0, -90], [-92, 0, 30], [-130, 0, 30]]},
+		{"kind": "forest", "seed": 71, "style": JP, "forest_kind": 5,
+			"points": [[92, 0, -90], [130, 0, -90], [130, 0, 30], [92, 0, 30]]},
+		# --- Hameau paysan dans la plaine ---------------------------------------------
+		{"kind": "path", "seed": 90, "style": JP, "points": [[-40, 0, 112], [-26, 0, 104], [-10, 0, 90], [0, 0, 78], [0, 0, 70]]},
+		{"kind": "house", "seed": 91, "style": JP, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
+		{"kind": "house", "seed": 92, "style": JP, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
+		{"kind": "house", "seed": 93, "style": JP, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
+		{"kind": "house", "seed": 94, "style": JP, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
+		{"kind": "farm", "seed": 95, "style": JP, "closed": true, "farm_kind": 0,
+			"points": [[-6, 0, 98], [10, 0, 98], [10, 0, 112], [-6, 0, 112]]},
+		{"kind": "fence", "seed": 96, "style": JP, "variant": 1, "closed": false,
+			"points": [[-50, 0, 92], [-38, 0, 88], [-26, 0, 86]]},
+		{"kind": "plants", "seed": 97, "style": JP, "points": [[-28, 0, 98]]},
+		{"kind": "plants", "seed": 98, "style": JP, "points": [[-48, 0, 98]]},
+	]
+	# Rangées de maisons, portes sur la rue de leur palier.
+	_row(d, 200, [Vector2(14, 28), Vector2(32, 46), Vector2(50, 62)], -12.0, 1.0, 2)
+	_row(d, 220, [Vector2(10, 24), Vector2(28, 40)], -35.0, -24.0, 2)
+	_row(d, 240, [Vector2(8, 20), Vector2(24, 36)], -55.0, -47.0, 3)
+	return d
+
+
+## Un petit chemin de chaque porte de la capitale jusqu'à la rue la plus proche.
+func _door_paths(site: BastideBuildSite, first_id: int) -> Array:
+	var streets: Array = []
+	for id in site.ids():
+		var r: Dictionary = site.get_record(id)
+		if r.get("kind") == "path" and float(r.get("width", 0.0)) > 2.0:
+			streets.append(r)
+	var out: Array = []
+	var n := 0
+	for id in site.ids():
+		var r: Dictionary = site.get_record(id)
+		if r.get("kind") != "house" or not r.has("door"):
+			continue
+		var node := site.node_of(id) as BastideBuilding
+		if node == null:
+			continue
+		var desc := node.describe()
+		for dd: Dictionary in desc.get("doors", []):
+			var dpos: Vector3 = dd["pos"]
+			var dout: Vector3 = dd["out"]
+			# Point de rue le plus proche, droit devant la porte.
+			var best := Vector3.INF
+			for sr: Dictionary in streets:
+				var pts: PackedVector3Array = sr["points"]
+				for k in pts.size() - 1:
+					var q := Geometry3D.get_closest_point_to_segment(dpos, Vector3(pts[k].x, dpos.y, pts[k].z), Vector3(pts[k + 1].x, dpos.y, pts[k + 1].z))
+					if (q - dpos).dot(dout) > 0.5 and q.distance_to(dpos) < best.distance_to(dpos):
+						best = q
+			if best == Vector3.INF or best.distance_to(dpos) > 14.0:
+				continue
+			var start := dpos + dout * 0.9
+			out.append({"kind": "path", "seed": 300 + n, "style": JP, "id": first_id + n,
+				"points": PackedVector3Array([Vector3(best.x, 0, best.z), Vector3(start.x, 0, start.z)])})
+			n += 1
+			break
+	return out

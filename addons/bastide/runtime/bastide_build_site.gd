@@ -79,7 +79,34 @@ func _ready() -> void:
 
 ## Voisinage de tout le chantier (pour placer un torii, par exemple), en
 ## coordonnées du chantier.
+## Contexte (descriptions de toutes les structures), gardé en cache : le décor
+## autour de la caméra (lisière, herbe) le demande souvent et le recalculer coûte
+## cher dans une grande ville. Invalidé à chaque création, modification, aperçu,
+## suppression ou régénération de structure.
+var _ctx_cache: BastideGardenContext
+
+
+func invalidate_context() -> void:
+	_ctx_cache = null
+
+
+func _watch_node(node: BastideStructure) -> void:
+	if not node.rebuilt.is_connected(_on_node_rebuilt):
+		node.rebuilt.connect(_on_node_rebuilt)
+
+
+func _on_node_rebuilt(_stats: Dictionary) -> void:
+	_ctx_cache = null
+
+
 func context() -> BastideGardenContext:
+	if _ctx_cache != null:
+		return _ctx_cache
+	_ctx_cache = _context_now()
+	return _ctx_cache
+
+
+func _context_now() -> BastideGardenContext:
 	var entries: Array = []
 	var to_local := global_transform.affine_inverse() if is_inside_tree() else Transform3D.IDENTITY
 	for id in _nodes:
@@ -135,6 +162,7 @@ static func copy_record(rec: Dictionary) -> Dictionary:
 ## animate : pousse depuis le sol à la création, s'enfonce à la suppression,
 ## petit tassement à la modification.
 func apply_record(id: int, rec: Variant, animate := true) -> void:
+	_ctx_cache = null
 	if rec == null:
 		_remove(id, animate)
 		return
@@ -145,6 +173,7 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 		_nodes[id] = node
 		_records[id] = r
 		_next_id = maxi(_next_id, id + 1)
+		_watch_node(node)
 		add_child(node)
 		configure(node, r)
 		node.generate_collision = true
@@ -184,6 +213,7 @@ func move_live(ids: Array, recs: Array, delta: Transform3D) -> void:
 		_records[id] = copy_record(recs[i])
 		node.transform = delta * node.transform
 		_live[id] = true
+		_ctx_cache = null
 		structure_previewed.emit(id)
 
 
@@ -196,6 +226,7 @@ func reshape_live(id: int, rec: Dictionary) -> void:
 	node.live_edit = true
 	configure(node, _records[id])
 	_live[id] = true
+	_ctx_cache = null
 	structure_previewed.emit(id)
 
 
@@ -231,6 +262,8 @@ func adopt(id: int, node: BastideStructure, rec: Dictionary) -> void:
 	_nodes[id] = node
 	_records[id] = r
 	_next_id = maxi(_next_id, id + 1)
+	_ctx_cache = null
+	_watch_node(node)
 	configure(node, r)
 	node.generate_collision = true
 	node.collision_layer = structure_layer
@@ -640,6 +673,7 @@ func _remove(id: int, animate: bool) -> void:
 		_sync_engawa_doors()
 	if node == null:
 		return
+	_ctx_cache = null
 	structure_removed.emit(id)
 	# Les voisins (jardin, clôtures, chemins) l'oublient tout de suite.
 	node.context_enabled = false
@@ -665,6 +699,8 @@ func _rise(node: BastideStructure) -> void:
 		var tw := node.create_tween().set_parallel()
 		tw.tween_property(node, "scale:y", 1.0, rise_time).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 		tw.tween_property(node, "mesh_transparency", 0.0, rise_time * 0.5).set_trans(Tween.TRANS_SINE)
+		# Sortie de terre finie : le contexte (décrit à l'échelle) est à refaire.
+		tw.tween_callback(invalidate_context).set_delay(rise_time + 0.01)
 		tw.tween_callback(func() -> void: node.mesh_casts_shadow = true).set_delay(rise_time * 0.3)
 		var id := id_of(node)
 		if id >= 0:

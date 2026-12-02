@@ -19,9 +19,16 @@ extends Node3D
 ## Niveau de détail minimal (BastideGraphics.detail) : 0,75 = Moyen.
 @export var min_detail := 0.7
 
-var _mmis := {}          # sorte → MultiMeshInstance3D
+var _mmis := {}          # sorte → MultiMeshInstance3D (lisière des chemins et murs)
+var _mmis_meadow := {}   # sorte → MultiMeshInstance3D (touffes de prairie, refaites souvent)
 var _edges: Array = []
 var _meadow: Array = []
+## Tampons déjà posés sur le relief (sorte → PackedFloat32Array) : la lisière des
+## chemins et des murs ne change pas quand la caméra bouge, seule la prairie est
+## refaite (une grande ville a des milliers de plantes de lisière).
+var _edge_bufs_ok := false
+## Mesures (µs cumulées) pour les outils de profilage.
+static var PROF := {}
 var _edges_dirty := true
 var _edges_timer := 0.0
 var _meadow_center := Vector2(INF, INF)
@@ -38,17 +45,21 @@ func _ready() -> void:
 		var item := _item(kind)
 		if item.is_empty():
 			continue
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "Lisiere_%d" % kind
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.material_override = item["mat"]
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = item["mesh"]
-		mmi.multimesh = mm
-		add_child(mmi)
-		_mmis[kind] = mmi
+		for meadow in [false, true]:
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = ("Prairie_%d" if meadow else "Lisiere_%d") % kind
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.material_override = item["mat"]
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = item["mesh"]
+			mmi.multimesh = mm
+			add_child(mmi)
+			if meadow:
+				_mmis_meadow[kind] = mmi
+			else:
+				_mmis[kind] = mmi
 
 
 static func _item(kind: int) -> Dictionary:
@@ -103,15 +114,24 @@ func _process(delta: float) -> void:
 		_edges_dirty = false
 		var ctx := site.context()
 		_edges = BastideWildScatter.edges(ctx, scatter_seed, _density())
+		_edge_bufs_ok = false
 		rebuild = true
 	var f := _focus()
 	var c := Vector2(f.x, f.z)
 	if c.distance_to(_meadow_center) > 5.0:
 		_meadow_center = c
-		_meadow = BastideWildScatter.meadow(site.context(), c, meadow_radius * minf(d, 1.2), scatter_seed, _density())
+		var t0 := Time.get_ticks_usec()
+		var ctx := site.context()
+		var t1 := Time.get_ticks_usec()
+		_meadow = BastideWildScatter.meadow(ctx, c, meadow_radius * minf(d, 1.2), scatter_seed, _density())
+		PROF["ctx"] = int(PROF.get("ctx", 0)) + t1 - t0
+		PROF["meadow"] = int(PROF.get("meadow", 0)) + Time.get_ticks_usec() - t1
+		PROF["n"] = int(PROF.get("n", 0)) + 1
 		rebuild = true
 	if rebuild:
+		var t2 := Time.get_ticks_usec()
 		_fill()
+		PROF["fill"] = int(PROF.get("fill", 0)) + Time.get_ticks_usec() - t2
 
 
 func _density() -> float:
@@ -129,30 +149,47 @@ func _fill() -> void:
 	# Toujours le relief du moment : un palier ajouté ou effacé le remplace.
 	var field := BastideTerrain.field_for(self)
 	var ctx := site.context()
-	var xf := site.global_transform
-	var lists := {}
-	for kind in _mmis:
-		lists[kind] = PackedFloat32Array()
-	for e: Array in _edges + _meadow:
-		var kind: int = e[0]
-		if not lists.has(kind):
-			continue
-		var p2: Vector2 = e[1]
-		var w := xf * Vector3(p2.x, 0.0, p2.y)
-		if field:
-			# Pas de sol ici (mur de palier) : pas de plante plutôt qu'une plante en l'air.
-			w.y = BastideWildScatter.ground(ctx, field, p2, w)
-			if is_nan(w.y):
-				continue
-		var b := Basis(Vector3.UP, float(e[2]))
-		var col: Color = e[3]
-		var buf: PackedFloat32Array = lists[kind]
-		buf.append_array([b.x.x, b.y.x, b.z.x, w.x, b.x.y, b.y.y, b.z.y, w.y, b.x.z, b.y.z, b.z.z, w.z,
-			col.r, col.g, col.b, 1.0])
-		lists[kind] = buf
-	for kind in _mmis:
-		var mm: MultiMesh = (_mmis[kind] as MultiMeshInstance3D).multimesh
-		var buf: PackedFloat32Array = lists[kind]
+	var t0 := Time.get_ticks_usec()
+	if not _edge_bufs_ok:
+		_upload(_mmis, _ground(_edges, field, ctx))
+		_edge_bufs_ok = true
+		PROF["edges_ground"] = int(PROF.get("edges_ground", 0)) + Time.get_ticks_usec() - t0
+	var t1 := Time.get_ticks_usec()
+	_upload(_mmis_meadow, _ground(_meadow, field, ctx))
+	PROF["meadow_ground"] = int(PROF.get("meadow_ground", 0)) + Time.get_ticks_usec() - t1
+
+
+func _upload(mmis: Dictionary, bufs: Dictionary) -> void:
+	for kind in mmis:
+		var mm: MultiMesh = (mmis[kind] as MultiMeshInstance3D).multimesh
+		var buf: PackedFloat32Array = bufs.get(kind, PackedFloat32Array())
 		mm.instance_count = buf.size() / 16
 		if mm.instance_count > 0:
 			mm.buffer = buf
+
+
+## Pose une liste de plantes sur le relief : tampons bruts par sorte (12 flottants
+## de repère + 4 de couleur).
+func _ground(items: Array, field: BastideHeightField, ctx: BastideGardenContext) -> Dictionary:
+	var xf := site.global_transform
+	var lists := {}
+	# Une sorte à la fois, dans un tampon local (un PackedFloat32Array rangé dans
+	# un dictionnaire serait recopié à chaque ajout).
+	for kind in _mmis:
+		var buf := PackedFloat32Array()
+		for e: Array in items:
+			if int(e[0]) != kind:
+				continue
+			var p2: Vector2 = e[1]
+			var w := xf * Vector3(p2.x, 0.0, p2.y)
+			if field:
+				# Pas de sol ici (mur de palier) : pas de plante plutôt qu'une plante en l'air.
+				w.y = BastideWildScatter.ground(ctx, field, p2, w)
+				if is_nan(w.y):
+					continue
+			var b := Basis(Vector3.UP, float(e[2]))
+			var col: Color = e[3]
+			buf.append_array([b.x.x, b.y.x, b.z.x, w.x, b.x.y, b.y.y, b.z.y, w.y, b.x.z, b.y.z, b.z.z, w.z,
+				col.r, col.g, col.b, 1.0])
+		lists[kind] = buf
+	return lists

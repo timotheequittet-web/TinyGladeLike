@@ -290,6 +290,11 @@ func _make_job() -> Callable:
 
 ## Regroupe les demandes : une seule génération à la fois, et une seule relance
 ## même si la courbe change dix fois pendant un glisser de point.
+## Vrai tant qu'une génération est en file ou en cours.
+func is_rebuild_pending() -> bool:
+	return _queued or _task_id >= 0
+
+
 func queue_rebuild() -> void:
 	if not is_inside_tree():
 		return

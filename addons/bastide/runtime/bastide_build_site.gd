@@ -441,6 +441,12 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var lv := float(rec.get("level", NAN))
 		if not is_nan(lv) and (is_nan(pl.level) or not is_equal_approx(pl.level, lv)):
 			pl.level = lv
+		var sl := float(rec.get("slope", 0.0))
+		if not is_equal_approx(pl.slope, sl):
+			pl.slope = sl
+		var sr := float(rec.get("reach", 20.0))
+		if not is_equal_approx(pl.slope_reach, sr):
+			pl.slope_reach = sr
 		pl.set_footprint(local)
 	elif node is BastideFarm:
 		var fa := node as BastideFarm

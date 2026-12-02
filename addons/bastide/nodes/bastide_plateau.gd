@@ -15,6 +15,17 @@ extends BastideStructure
 		level = value
 		queue_rebuild()
 
+## Pente du palier : il monte de `slope` m vers l'intérieur, sur `slope_reach` m
+## (0 : plat). Le mur garde sa hauteur `level` au bord.
+@export var slope := 0.0:
+	set(value):
+		slope = value
+		queue_rebuild()
+@export var slope_reach := 20.0:
+	set(value):
+		slope_reach = value
+		queue_rebuild()
+
 var _points_override := PackedVector3Array()
 var _use_override := false
 var _carve_key := 0
@@ -85,11 +96,13 @@ func _make_job() -> Callable:
 			pts.append(xf * q)
 		paths.append({"points": pts, "width": p.get("width", 1.5)})
 	var base := terrain.base_field if terrain else null
+	var sl := slope
+	var sr := slope_reach
 	return func() -> BastideBuildResult:
 		if poly.size() < 3 or field == null:
 			return BastideBuildResult.new()
 		var r := BastidePlateauShape.build(poly, lv, xf, field, st, s, paths, col)
-		r.anchors["carve"] = BastidePlateauShape.carve(poly, lv, base)
+		r.anchors["carve"] = BastidePlateauShape.carve(poly, lv, base, sl, sr)
 		r.anchors["level"] = lv
 		return r
 

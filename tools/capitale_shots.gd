@@ -13,6 +13,7 @@ var out_dir := "/tmp/shots"
 var hour := 17.6
 ## « explore » : construit la scène puis rend la main (caméra, promenade, outils).
 var explore := false
+var _pente_levels: Array = []
 
 
 func _init() -> void:
@@ -66,7 +67,10 @@ func _run() -> void:
 	# juger vite ces pièces de près.
 	var quick := OS.get_environment("QUICK") != ""
 	var ville := OS.get_environment("VILLE") != ""
+	var pente := OS.get_environment("PENTE") != ""
 	var data := _quick_records() if quick else (_ville_records(g) if ville else _capital_records(g))
+	if pente:
+		data = _pente_records(g)
 	if OS.get_environment("KEEP") != "":
 		var keep := OS.get_environment("KEEP").split(",")
 		var kept := []
@@ -258,6 +262,20 @@ func _run() -> void:
 			[Vector3(4, g + 9, 2), Vector3(0, g + 14, -110), 60.0, "v_palais"],
 			[Vector3(-60, g + 14, 128), Vector3(-80, g + 2, 84), 62.0, "v_quartier"],
 		]
+	if pente:
+		# Ville en pente (BastideCityPlanner) : porte au sud (+z), palais en haut.
+		var lv: Array = _pente_levels
+		var t: float = lv[lv.size() - 1]
+		views = [
+			[Vector3(150, g + 90, 260), Vector3(0, g + 10, 0), 55.0, "p_ensemble"],
+			[Vector3(0, g + 330, 30), Vector3(0, g, 0), 62.0, "p_dessus"],
+			[Vector3(2.0, g + 2.4, 168), Vector3(0, g + 12, 90), 68.0, "p_porte"],
+			[Vector3(3.0, lv[1] + 3.5, 92), Vector3(0, t, 10), 68.0, "p_grande_rue"],
+			[Vector3(-50, lv[1] + 16, 112), Vector3(-20, lv[1], 76), 60.0, "p_place"],
+			[Vector3(-84, lv[0] + 3.5, 76), Vector3(-104, lv[0] + 4.0, 30), 70.0, "p_rue_palier"],
+			[Vector3(70, t + 14, 70), Vector3(20, lv[1], 20), 62.0, "p_toits"],
+			[Vector3(8, t + 8, 30), Vector3(0, t + 6, -20), 62.0, "p_palais"],
+		]
 	if quick:
 		views = [
 			[Vector3(1.5, g + 1.6, 64), Vector3(0, g + 6, 40), 70.0, "q_porte"],
@@ -336,6 +354,25 @@ func _street_row(out: Array, seed: int, xa: float, xb: float, z0: float, z1: flo
 func _grove(seed: int, x0: float, z0: float, x1: float, z1: float, kind: int, scale := 0.7, density := 1.0) -> Dictionary:
 	return {"kind": "forest", "seed": seed, "style": JP, "forest_kind": kind, "tree_scale": scale, "density": density,
 		"points": [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]]}
+
+
+## VILLE EN TERRASSES tirée d'une seed (BastideCityPlanner) : env SEED_VILLE, AGE.
+func _pente_records(g: float) -> Array:
+	var sd := int(OS.get_environment("SEED_VILLE")) if OS.get_environment("SEED_VILLE") != "" else 7
+	var age := float(OS.get_environment("AGE")) if OS.get_environment("AGE") != "" else 1.0
+	var pl := BastideCityPlanner.plan(sd, {"base_y": g + 0.8, "style": JP, "age": age})
+	_pente_levels = pl["levels"]
+	print("VILLE seed %d, âge %.2f : %d maisons, %d potagers, %d records" % [sd, age, pl["houses"], pl["gardens"], (pl["records"] as Array).size()])
+	var d: Array = pl["records"]
+	# Hors les murs : rizières devant la porte, bois sur le dos de la colline.
+	d.append({"kind": "farm", "seed": 9001, "style": JP, "farm_kind": 1,
+		"points": [[-90, 0, 150], [-14, 0, 150], [-14, 0, 200], [-90, 0, 200]]})
+	d.append({"kind": "farm", "seed": 9002, "style": JP, "farm_kind": 1,
+		"points": [[14, 0, 150], [90, 0, 150], [90, 0, 196], [14, 0, 196]]})
+	d.append(_grove(9003, -175, -190, 175, -140, 1, 0.9))
+	d.append(_grove(9004, -190, -140, -140, 120, 0, 0.85))
+	d.append(_grove(9005, 140, -140, 190, 120, 0, 0.85))
+	return d
 
 
 ## VRAIE CAPITALE (plan Gemini, 300 × 300 m, nord = z négatif) : avenue de la porte

@@ -47,7 +47,10 @@ static func outline(points: PackedVector3Array) -> PackedVector2Array:
 
 ## Relief à poser : chaque sommet du terrain dans le contour prend la hauteur `level`.
 ## `poly` : contour en monde (xz).
-static func carve(poly: PackedVector2Array, level: float, base: BastideHeightField) -> Dictionary:
+## `slope` : le palier n'est pas plat, il monte de `slope` m en s'éloignant du bord
+## (sur `reach` m, en douceur) : une ville à flanc de colline, rues et maisons sur la
+## pente, le mur gardant sa hauteur `level` tout le long du bord.
+static func carve(poly: PackedVector2Array, level: float, base: BastideHeightField, slope := 0.0, reach := 20.0) -> Dictionary:
 	if poly.size() < 3 or base == null:
 		return {}
 	var box := Rect2(poly[0], Vector2.ZERO)
@@ -66,9 +69,56 @@ static func carve(poly: PackedVector2Array, level: float, base: BastideHeightFie
 		for ii in w:
 			var p := base.origin + Vector2(i0 + ii, j0 + jj) * base.cell
 			heights[jj * w + ii] = level if Geometry2D.is_point_in_polygon(p, poly) else NAN
+	if slope != 0.0 and reach > 0.0:
+		var dist := _inner_distance(heights, w, d, base.cell)
+		for k in heights.size():
+			if not is_nan(heights[k]):
+				var u := clampf(dist[k] / reach, 0.0, 1.0)
+				heights[k] = level + slope * u * u * (3.0 - 2.0 * u)
 	var r := Rect2(base.origin + Vector2(i0, j0) * base.cell, Vector2(w, d) * base.cell)
 	return {"type": "plateau", "level": level, "i0": i0, "j0": j0, "w": w, "d": d, "heights": heights,
 		"rect": r.grow(base.cell * 2.0)}
+
+
+## Distance (m) de chaque case intérieure (non NAN) au bord, par chanfrein 3-4 en
+## deux passes : rapide même pour un palier de 300 m.
+static func _inner_distance(heights: PackedFloat32Array, w: int, d: int, cell: float) -> PackedFloat32Array:
+	var big := 1.0e9
+	var dist := PackedFloat32Array()
+	dist.resize(w * d)
+	for k in heights.size():
+		dist[k] = 0.0 if is_nan(heights[k]) else big
+	var a := 1.0
+	var b := 1.4142
+	for j in d:
+		for i in w:
+			var k := j * w + i
+			if dist[k] == 0.0:
+				continue
+			var m := dist[k]
+			if i > 0: m = minf(m, dist[k - 1] + a)
+			if j > 0:
+				m = minf(m, dist[k - w] + a)
+				if i > 0: m = minf(m, dist[k - w - 1] + b)
+				if i < w - 1: m = minf(m, dist[k - w + 1] + b)
+			if i == 0 or j == 0 or i == w - 1 or j == d - 1:
+				m = minf(m, 1.0)
+			dist[k] = m
+	for j in range(d - 1, -1, -1):
+		for i in range(w - 1, -1, -1):
+			var k := j * w + i
+			if dist[k] == 0.0:
+				continue
+			var m := dist[k]
+			if i < w - 1: m = minf(m, dist[k + 1] + a)
+			if j < d - 1:
+				m = minf(m, dist[k + w] + a)
+				if i < w - 1: m = minf(m, dist[k + w + 1] + b)
+				if i > 0: m = minf(m, dist[k + w - 1] + b)
+			dist[k] = m
+	for k in dist.size():
+		dist[k] *= cell
+	return dist
 
 
 ## Hauteur proposée pour un nouveau palier : `rise` au-dessus du sol moyen autour.

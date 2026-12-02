@@ -16,6 +16,10 @@ const THICK := 0.95
 const BATTER := 0.16
 ## Couronnement : hauteur au-dessus du plateau.
 const CAP := 0.24
+## Au-delà de cette hauteur de mur, le couronnement devient un garde-corps.
+const GUARD_DROP := 2.2
+const GUARD_H := 0.85
+const GUARD_THICK := 0.42
 ## En deçà, pas d'escalier : le chemin descend tout seul.
 const MIN_DROP := 0.45
 ## Biais maximal d'un escalier par rapport au mur (degrés) : il suit le chemin.
@@ -169,19 +173,37 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 			mb.add_quad(ROLE_STONE, L.call(inner[i].x, level - 0.3, inner[i].y), L.call(inner[j].x, level - 0.3, inner[j].y),
 					L.call(inner[j].x, top[j], inner[j].y), L.call(inner[i].x, top[i], inner[i].y),
 					inv.basis * Vector3(-out_n.x, 0.0, -out_n.y), col, col, col, col)
-		# Couronnement : grandes pierres taillées, un peu de travers.
+		# Couronnement : grandes pierres taillées, un peu de travers. Au-dessus d'un
+		# vrai à-pic, c'est un garde-corps : muret de pierre au bord, coiffé d'une dalle.
 		var ct := maxf(top[i], top[j])
 		var jit := BastideRng.signed_at(seed, "chaperon", i) * 0.03
-		var kk: Array = []
-		for yy in [ct - 0.06, ct + CAP + jit]:
-			for q: Vector2 in [cope[i] + (cope[j] - cope[i]) * 0.02, cope[j] - (cope[j] - cope[i]) * 0.02,
-					outer[j] + (outer[i] - outer[j]) * 0.02 - out_n * 0.06, outer[i] + (outer[j] - outer[i]) * 0.02 - out_n * 0.06]:
-				kk.append(L.call(q.x, yy, q.y))
 		var tint := BastideRng.signed_at(seed, "teinte", i) * 0.06
-		mb.add_block(ROLE_STONE, kk, 0.035, 0.012, cap_col.lightened(tint) if tint > 0.0 else cap_col.darkened(-tint), mortar)
+		var cc := cap_col.lightened(tint) if tint > 0.0 else cap_col.darkened(-tint)
+		var drop := minf(top[i] - foot[i], top[j] - foot[j])
+		var kk: Array = []
+		if drop > GUARD_DROP:
+			var oi := outer[i] + (outer[j] - outer[i]) * 0.01 - out_n * 0.06
+			var oj := outer[j] + (outer[i] - outer[j]) * 0.01 - out_n * 0.06
+			var ii := oi - out_n * GUARD_THICK
+			var ij := oj - out_n * GUARD_THICK
+			for yy in [ct - 0.06, ct + GUARD_H - 0.1 + jit]:
+				for q: Vector2 in [ii, ij, oj, oi]:
+					kk.append(L.call(q.x, yy, q.y))
+			mb.add_block(ROLE_STONE, kk, 0.03, 0.01, cc.darkened(0.06), mortar)
+			var ck2: Array = []
+			for yy in [ct + GUARD_H - 0.1 + jit, ct + GUARD_H + jit]:
+				for q: Vector2 in [ii - out_n * 0.05, ij - out_n * 0.05, oj + out_n * 0.05, oi + out_n * 0.05]:
+					ck2.append(L.call(q.x, yy, q.y))
+			mb.add_block(ROLE_STONE, ck2, 0.02, 0.006, cc.lightened(0.05), mortar, true)
+		else:
+			for yy in [ct - 0.06, ct + CAP + jit]:
+				for q: Vector2 in [cope[i] + (cope[j] - cope[i]) * 0.02, cope[j] - (cope[j] - cope[i]) * 0.02,
+						outer[j] + (outer[i] - outer[j]) * 0.02 - out_n * 0.06, outer[i] + (outer[j] - outer[i]) * 0.02 - out_n * 0.06]:
+					kk.append(L.call(q.x, yy, q.y))
+			mb.add_block(ROLE_STONE, kk, 0.035, 0.012, cc, mortar)
 		if coll:
 			var ck: Array = []
-			for yy in [minf(foot[i], foot[j]), ct + CAP]:
+			for yy in [minf(foot[i], foot[j]), ct + (GUARD_H if drop > GUARD_DROP else CAP)]:
 				for q: Vector2 in [inner[i], inner[j], base[j], base[i]]:
 					ck.append(L.call(q.x, yy, q.y))
 			coll.add_box(ck)

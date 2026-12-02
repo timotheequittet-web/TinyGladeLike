@@ -33,7 +33,7 @@ signal announced(text: String)
 ## Multiplie la brume de distance des heures : en dessous de 1, les grandes
 ## vues (capitale, vallée) restent lisibles jusqu'à 200 m et plus ; les vues
 ## proches changent à peine (la brume ne mord qu'au loin).
-@export_range(0.0, 2.0, 0.05) var fog_scale := 0.6
+@export_range(0.0, 2.0, 0.05) var fog_scale := 0.45
 
 ## Moments où l'on saute avec N.
 const STOPS := [[6.3, "Aube"], [12.0, "Midi"], [17.2, "Soir"], [21.5, "Nuit"]]

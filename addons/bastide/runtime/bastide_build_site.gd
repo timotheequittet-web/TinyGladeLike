@@ -14,7 +14,8 @@ extends Node3D
 ##             de bois ; contre une maison, un engawa), "forest" (forêt) ou
 ##             "pond" (jardin d'eau : étang creusé dans le relief),
 ##             "farm" (cultures : potager, rizière en terrasses, champ de thé),
-##             "statue" (statue sur socle : [centre, regard], height, civ, variant)
+##             "statue" (statue sur socle : [centre, regard], height, civ, variant),
+##             "keep" (donjon de château : [centre, façade], storeys)
 ##   points  : PackedVector3Array, en coordonnées du chantier (points de contrôle
 ##             du mur, angles de la maison). Chantier à l'origine = coordonnées monde.
 ##   closed  : bool (murs : enceinte fermée)
@@ -324,6 +325,9 @@ func make_node(rec: Dictionary) -> BastideStructure:
 		"statue":
 			node = BastideStatue.new()
 			node.name = "Statue"
+		"keep":
+			node = BastideKeep.new()
+			node.name = "Donjon"
 		_:
 			node = BastideWall.new()
 			node.name = "Mur"
@@ -389,6 +393,12 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		if su.variant != sv:
 			su.variant = sv
 		su.set_points(local)
+	elif node is BastideKeep:
+		var kp := node as BastideKeep
+		var ks := int(rec.get("storeys", 5))
+		if kp.storeys != ks:
+			kp.storeys = ks
+		kp.set_points(local)
 	elif node is BastideFence:
 		var fe := node as BastideFence
 		var closed := bool(rec.get("closed", false))

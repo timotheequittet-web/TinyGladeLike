@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://addons/bastide/runtime/bastide_dressing.gd" id="11_dress"]
 [ext_resource type="Script" path="res://addons/bastide/runtime/bastide_day_night.gd" id="12_daynt"]
 [ext_resource type="Script" path="res://addons/bastide/runtime/bastide_wild_edge.gd" id="13_wild"]
+[ext_resource type="Script" path="res://addons/bastide/runtime/bastide_horizon.gd" id="14_horiz"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_dkw7m"]
 sky_top_color = Color(0.46, 0.6, 0.8, 1)
@@ -143,3 +144,6 @@ world_environment = NodePath("../WorldEnvironment")
 
 [node name="Ambiance" type="Node" parent="." unique_id=1789318627]
 script = ExtResource("9_2sv16")
+
+[node name="Horizon" type="MeshInstance3D" parent="." unique_id=1650423177]
+script = ExtResource("14_horiz")

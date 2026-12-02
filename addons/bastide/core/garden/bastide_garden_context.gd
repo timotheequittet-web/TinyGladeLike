@@ -185,7 +185,7 @@ func nearest_path(p: Vector2, skip := -1) -> Dictionary:
 			continue
 		var e: Dictionary = paths[i]
 		var r: Rect2 = e["rect"]
-		if not r.grow(best["clearance"] if best["clearance"] < 50.0 else 50.0).has_point(p):
+		if not r.grow(clampf(best["clearance"], 0.0, 50.0)).has_point(p):
 			continue
 		var q := nearest_on_polyline(p, e["points"])
 		var clear: float = q["dist"] - e["width"] * 0.5

@@ -7,6 +7,7 @@ extends SceneTree
 
 const JP := "res://addons/bastide/styles/presets/japanese_wood.tres"
 const MED := "res://addons/bastide/styles/presets/medieval_stone.tres"
+const FARM := "res://addons/bastide/styles/presets/japanese_farm.tres"
 
 var out_dir := "/tmp/shots"
 var hour := 17.6
@@ -277,16 +278,16 @@ func _capital_records(g: float) -> Array:
 			"points": [[-16, 0, -95], [16, 0, -95], [16, 0, -78], [-16, 0, -78]]},
 		# --- Grande avenue droite : un escalier monumental à chaque palier --------
 		{"kind": "path", "seed": 7, "style": JP, "width": 6.0,
-			"points": [[0, 0, 70], [0, 0, 50], [0, 0, 30], [0, 0, 10], [0, 0, -10], [0, 0, -30], [0, 0, -50], [0, 0, -70], [0, 0, -84]]},
+			"points": [[0, 0, 70], [0, 0, 50], [0, 0, 30], [0, 0, 10], [0, 0, -10], [0, 0, -30], [0, 0, -50], [0, 0, -70], [0, 0, -78.5]]},
 		# --- Rues de chaque palier, parallèles au front, qui croisent l'avenue ----
 		{"kind": "path", "seed": 101, "style": JP, "width": 3.0, "points": [[-64, 0, 4.5], [-30, 0, 4.5], [0, 0, 4.5], [30, 0, 4.5], [64, 0, 4.5]]},
 		{"kind": "path", "seed": 102, "style": JP, "width": 3.0, "points": [[-46, 0, -20.5], [-20, 0, -20.5], [0, 0, -20.5], [20, 0, -20.5], [46, 0, -20.5]]},
 		{"kind": "path", "seed": 103, "style": JP, "width": 3.0, "points": [[-36, 0, -43.5], [-16, 0, -43.5], [0, 0, -43.5], [16, 0, -43.5], [36, 0, -43.5]]},
 		# --- Rempart de 11 m (porterie et tours automatiques) ----------------------
-		{"kind": "wall", "seed": 3, "style": MED, "closed": false, "height": 11.0,
+		{"kind": "wall", "seed": 3, "style": JP, "closed": false, "height": 11.0,
 			"points": [[-84, 0, -70], [-86, 0, 20], [-50, 0, 44], [0, 0, 46], [50, 0, 44], [86, 0, 20], [84, 0, -70]]},
 		# --- Palais au sommet, tours d'angle du palier 4 ------------------------------
-		_house(7, -11, -93, 11, -82, 3, 1),
+		{"kind": "keep", "seed": 7, "style": JP, "storeys": 5, "points": [[0, 0, -87], [0, 0, -70]]},
 		_house(81, -25, -93, -18, -86, 5, 4),
 		_house(82, 18, -93, 25, -86, 5, 4),
 		# --- Colosses de part et d'autre du dernier escalier (palier 4) ---------------
@@ -326,10 +327,11 @@ func _capital_records(g: float) -> Array:
 			"points": [[92, 0, -90], [130, 0, -90], [130, 0, 30], [92, 0, 30]]},
 		# --- Hameau paysan dans la plaine ---------------------------------------------
 		{"kind": "path", "seed": 90, "style": JP, "points": [[-40, 0, 112], [-26, 0, 104], [-10, 0, 90], [0, 0, 78], [0, 0, 70]]},
-		{"kind": "house", "seed": 91, "style": JP, "door": 2, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
-		{"kind": "house", "seed": 92, "style": JP, "door": 0, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
-		{"kind": "house", "seed": 93, "style": JP, "door": 2, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
-		{"kind": "house", "seed": 94, "style": JP, "door": 2, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
+		{"kind": "house", "seed": 91, "style": FARM, "floors": 1, "door": 2, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
+		{"kind": "house", "seed": 92, "style": FARM, "floors": 1, "door": 0, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
+		{"kind": "house", "seed": 93, "style": FARM, "floors": 1, "door": 2, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
+		{"kind": "house", "seed": 94, "style": FARM, "floors": 1, "door": 2, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
+		{"kind": "house", "seed": 99, "style": FARM, "floors": 1, "door": 0, "shape": 3, "points": [[-31, 0, 113], [-27, 0, 113], [-27, 0, 117], [-31, 0, 117]]},
 		{"kind": "farm", "seed": 95, "style": JP, "closed": true, "farm_kind": 0,
 			"points": [[-6, 0, 98], [10, 0, 98], [10, 0, 112], [-6, 0, 112]]},
 		{"kind": "fence", "seed": 96, "style": JP, "variant": 1, "closed": false,
@@ -337,6 +339,29 @@ func _capital_records(g: float) -> Array:
 		{"kind": "plants", "seed": 97, "style": JP, "points": [[-28, 0, 98]]},
 		{"kind": "plants", "seed": 98, "style": JP, "points": [[-48, 0, 98]]},
 	]
+	# Faubourg au pied du premier palier : une rue marchande parallèle au rempart,
+	# maisons serrées des deux côtés (portes sur la rue).
+	d.append({"kind": "path", "seed": 104, "style": JP, "width": 3.0,
+		"points": [[-62, 0, 24.5], [-30, 0, 24.5], [0, 0, 24.5], [30, 0, 24.5], [62, 0, 24.5]]})
+	var nth := [Vector2(6, 13), Vector2(15, 22), Vector2(24, 32), Vector2(34, 41), Vector2(43, 50), Vector2(52, 59)]
+	for i in nth.size():
+		var a: Vector2 = nth[i]
+		var fl := 2 if i % 3 != 2 else 1
+		d.append(_house(300 + i * 2, a.x, 14.0, a.y, 21.5, fl, 0, 2))
+		d.append(_house(301 + i * 2, -a.y, 14.0, -a.x, 21.5, fl, 0, 2))
+	var sth := [Vector2(18, 25), Vector2(27, 34), Vector2(36, 43)]
+	for i in sth.size():
+		var a: Vector2 = sth[i]
+		var fl := 1 if i == 2 else 2
+		d.append(_house(330 + i * 2, a.x, 27.5, a.y, 34.0, fl, 0, 0))
+		d.append(_house(331 + i * 2, -a.y, 27.5, -a.x, 34.0, fl, 0, 0))
+	# Bandes entre le rempart et le premier palier : potagers et jardins.
+	d.append({"kind": "farm", "seed": 340, "style": JP, "closed": true, "farm_kind": 0,
+		"points": [[-80, 0, -62], [-74, 0, -62], [-74, 0, -22], [-80, 0, -22]]})
+	d.append({"kind": "farm", "seed": 341, "style": JP, "closed": true, "farm_kind": 2,
+		"points": [[74, 0, -62], [80, 0, -62], [80, 0, -22], [74, 0, -22]]})
+	d.append({"kind": "plants", "seed": 342, "style": JP, "points": [[-77, 0, -12], [-77, 0, -2]]})
+	d.append({"kind": "plants", "seed": 343, "style": JP, "points": [[77, 0, -12], [77, 0, -2]]})
 	# Rangées de maisons, portes sur la rue de leur palier.
 	_row(d, 200, [Vector2(14, 28), Vector2(32, 46), Vector2(50, 62)], -12.0, 1.0, 2)
 	_row(d, 220, [Vector2(10, 24), Vector2(28, 40)], -35.0, -24.0, 2)

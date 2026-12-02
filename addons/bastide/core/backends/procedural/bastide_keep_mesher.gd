@@ -34,6 +34,7 @@ static func build(base: Vector3, facing: Vector3, storeys: int, seed: int, style
 	var hv := 5.8
 	var y_base := 7.0
 	BastideWallMesher.castle_bastion(mb, seed, 1, base, f, hu, hv, 2.8, -0.6, y_base, 1.9, ws)
+	_entrance(mb, result, style, base, f, r, hv, white, mortar, seed, with_collision)
 	# Étages.
 	var au := hu - 0.6
 	var av := hv - 0.6
@@ -110,3 +111,57 @@ static func _chidori(mb: BastideMeshBuilder, base: Vector3, n: Vector3, t: Vecto
 	var face := base + n * (d0 - 0.35)
 	mb.add_tri(BastideWallMesher.ROLE_BODY, face - t * (half - 0.15) + Vector3(0, y0 - 0.02, 0), face + t * (half - 0.15) + Vector3(0, y0 - 0.02, 0),
 		face + Vector3(0, y0 + rise - 0.15, 0), n, white, white, white)
+
+
+## Entrée au pied du socle, côté façade (comme ces donjons où l'on entre par le
+## soubassement) : petit corps de garde à bas de planches et haut blanc, contre la
+## pierre, grande porte de bois à ferrures, toit à pignon tourné vers la rue.
+static func _entrance(mb: BastideMeshBuilder, col: BastideBuildResult, style: BastideStyle, base: Vector3, f: Vector3,
+		r: Vector3, hv: float, white: Color, mortar: Color, seed: int, with_collision: bool) -> void:
+	var half_w := 2.4
+	var half_d := 1.35
+	var h := 4.0
+	var c := base + f * (hv + 1.25)
+	BastideWallMesher._castle_box(mb, c, r, f, half_w, half_d, -0.4, h, 0.5, white, mortar)
+	var wood := Color(0.24, 0.17, 0.12)
+	var iron := BastideWallMesher.CASTLE_IRON
+	var face := c + f * (half_d + 0.05)
+	var box := func(u0: float, u1: float, d0: float, d1: float, y0: float, y1: float) -> Array:
+		var k := []
+		for yy in [y0, y1]:
+			for q in [[u0, d0], [u1, d0], [u1, d1], [u0, d1]]:
+				k.append(face + r * float(q[0]) + f * float(q[1]) + Vector3(0, yy, 0))
+		return k
+	var dw := 1.45
+	var dh := 2.9
+	# Poteaux, linteau et seuil.
+	for e: float in [-1.0, 1.0]:
+		mb.add_block(BastideWallMesher.ROLE_WOOD, box.call(e * dw - 0.2, e * dw + 0.2, -0.02, 0.22, -0.1, dh + 0.1), 0.0, 0.0,
+			wood, wood.darkened(0.2))
+	mb.add_block(BastideWallMesher.ROLE_WOOD, box.call(-dw - 0.45, dw + 0.45, -0.02, 0.26, dh + 0.05, dh + 0.5), 0.0, 0.0,
+		wood.lightened(0.04), wood.darkened(0.2))
+	mb.add_block(BastideWallMesher.ROLE_BODY, box.call(-dw - 0.3, dw + 0.3, -0.1, 0.6, -0.4, 0.12), 0.03, 0.01,
+		Color(0.56, 0.55, 0.51), mortar)
+	# Deux vantaux fermés : planches, joints sombres, bandes de fer et clous.
+	var leaf := wood.lightened(0.08)
+	for e: float in [-1.0, 1.0]:
+		var u0 := minf(0.0, e * (dw - 0.2))
+		var u1 := maxf(0.0, e * (dw - 0.2))
+		mb.add_block(BastideWallMesher.ROLE_WOOD, box.call(u0 + 0.01, u1 - 0.01, -0.02, 0.1, 0.12, dh + 0.05), 0.0, 0.0,
+			leaf, leaf.darkened(0.15))
+		var planks := 4
+		for k in planks - 1:
+			var u := lerpf(u0, u1, float(k + 1) / planks)
+			mb.add_block(BastideWallMesher.ROLE_WOOD, box.call(u - 0.015, u + 0.015, 0.1, 0.115, 0.15, dh), 0.0, 0.0,
+				leaf.darkened(0.35), leaf.darkened(0.35))
+		for yb: float in [0.5, dh * 0.5, dh - 0.45]:
+			mb.add_block(BastideWallMesher.ROLE_WOOD, box.call(u0 + 0.04, u1 - 0.04, 0.1, 0.13, yb, yb + 0.13), 0.0, 0.0, iron, iron)
+	# Toit à pignon tourné vers la rue (faîtage perpendiculaire à la façade).
+	BastideWallMesher.castle_roof(mb, null, style, c, f, r, half_d, half_w, h, BastideRoofStyle.RoofType.GABLE, 0.75, 35.0,
+		seed * 5 + 11)
+	if with_collision:
+		var k := []
+		for yy in [-0.4, h + 1.5]:
+			for q in [[-1, -1], [1, -1], [1, 1], [-1, 1]]:
+				k.append(c + r * (float(q[0]) * half_w) + f * (float(q[1]) * half_d) + Vector3(0, yy, 0))
+		col.add_box(k)

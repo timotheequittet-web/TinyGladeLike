@@ -46,6 +46,10 @@ const VILLAGE_SCALE := 1.3
 
 ## Hameau de départ (coordonnées du chantier = monde).
 func _starting_village() -> Array:
+	# Scripts de captures qui posent leur propre scène : pas de hameau de départ
+	# (l'effacer pendant qu'il se construit peut geler sous un rendu lent).
+	if OS.has_environment("BASTIDE_NO_VILLAGE"):
+		return []
 	var out := _village_plan()
 	for rec: Dictionary in out:
 		rec["points"] = (rec["points"] as Array).map(func(p: Array) -> Array:

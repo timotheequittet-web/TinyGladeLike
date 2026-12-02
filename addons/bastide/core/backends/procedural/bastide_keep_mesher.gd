@@ -59,17 +59,6 @@ static func build(base: Vector3, facing: Vector3, storeys: int, seed: int, style
 		BastideWallMesher.castle_roof(mb, null, style, base, r, f, au, av, y1, BastideRoofStyle.RoofType.HIP, ov,
 			ROOF_PITCH, seed * 13 + i)
 		var st := y1 + rs_thick + minf(au - au2, av - av2) * tan(deg_to_rad(ROOF_PITCH))
-		# Pignons décoratifs (chidori-hafu), disposés de façon asymétrique : un grand
-		# sur la façade au premier auvent, puis avant/arrière et côtés en alternance.
-		match i:
-			0:
-				_chidori(mb, base, f, r, av + ov, av2, y1, st, minf(au2 * 0.85, 5.0), tan_p, ws, seed * 31 + 1)
-			1, 3:
-				for sd: float in [1.0, -1.0]:
-					_chidori(mb, base, f * sd, r, av + ov, av2, y1, st, minf(au2 * 0.62, 3.6), tan_p, ws, seed * 31 + i * 2 + int(sd > 0.0))
-			2:
-				for sd: float in [1.0, -1.0]:
-					_chidori(mb, base, r * sd, f, au + ov, au2, y1, st, minf(av2 * 0.7, 3.4), tan_p, ws, seed * 37 + i * 2 + int(sd > 0.0))
 		y = st - 0.05
 		au = au2
 		av = av2

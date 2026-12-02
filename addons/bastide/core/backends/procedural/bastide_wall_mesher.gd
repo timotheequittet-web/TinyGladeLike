@@ -133,9 +133,15 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 	# Rempart monumental (haut mur de pierre) : tours carrées crénelées aux angles et
 	# aux bouts, porterie à deux tours au-dessus de chaque portail.
 	var fortress := is_fortress(layout, ws) or layout.castle
+	# Zones rigides (tours et portes de château) : sur le relief, elles restent
+	# d'aplomb au lieu d'épouser le sol comme le mur (voir BastideDrape).
+	var zones: Array = []
 	var tower := func(base: Vector3, dir: Vector3, key: int) -> void:
 		if layout.castle:
 			_yagura(mb, col, layout, base, dir, key, ws, with_collision, style)
+			var fw := Vector3(dir.x, 0, dir.z).normalized() if Vector2(dir.x, dir.z).length() > 0.01 else Vector3.FORWARD
+			var ext := clampf(layout.height * 0.27, 2.6, 4.0) * 1.05 + (layout.half_base - layout.half_top) + 1.6
+			zones.append({"c": base, "u": BastidePolyline.right_of(fw), "hu": ext, "hv": ext})
 		else:
 			_tower(mb, col, layout, base, dir, key, ws, with_collision)
 	for pi in layout.pillars.size():
@@ -151,7 +157,10 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 				tower.call(co.pos, co.get("dir", Vector3.FORWARD), 500 + ci)
 		for gi in layout.gates.size():
 			if layout.castle:
-				_castle_gate(mb, col, layout, layout.gates[gi], gi, ws, with_collision, style)
+				var gg: Dictionary = layout.gates[gi]
+				_castle_gate(mb, col, layout, gg, gi, ws, with_collision, style)
+				zones.append({"c": ((gg.a as Vector3) + (gg.b as Vector3)) * 0.5, "u": gg.dir,
+					"hu": float(gg.width) * 0.5 + 4.2, "hv": layout.half_base + 3.0})
 			else:
 				_gatehouse(mb, col, layout, layout.gates[gi], gi, ws, with_collision)
 		# Tours de flanquement le long des grands pans, loin des portes et des angles.
@@ -212,6 +221,8 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 		"length_m": snappedf(layout.length, 0.01),
 		"timings_us": timings,
 	}
+	if not zones.is_empty():
+		result.anchors["rigid_zones"] = zones
 	return result
 
 
@@ -1299,7 +1310,7 @@ static func _castle_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout
 	var span := half + 2.4
 	var dv := layout.castle_half(gh) + 0.35
 	var y0 := gh + 0.55
-	var top := H + 1.1
+	var top := H + 2.3
 	# Plancher (sous-face visible du passage) et solives.
 	mb.add_block(ROLE_WOOD, _gate_box(g, -span, span, -dv, dv, y0 - 0.12, y0 + 0.02), 0.0, 0.0, wood, wood.darkened(0.25), true)
 	var joists := maxi(3, roundi(2.0 * half / 1.1))

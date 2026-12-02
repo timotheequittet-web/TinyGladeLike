@@ -87,6 +87,7 @@ func _init() -> void:
 	_test_interior_meshes()
 	_test_interior_terrain()
 	_test_trees_stay_outside()
+	_test_wild_edge_ground()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -1737,6 +1738,35 @@ func _test_interior_terrain() -> void:
 	check(bump.levels[0].y - bump.genkan_y >= 0.12 and bump.levels[0].y >= 0.3,
 		"… et le parquet reste plus haut que l'entrée (%.2f m)" % bump.levels[0].y)
 	check(bump.flights.size() == flat.flights.size(), "… l'escalier monte toujours à l'étage")
+
+
+func _test_wild_edge_ground() -> void:
+	print("Lisière : aucune plante en l'air au bord d'un palier")
+	# Sol à 0, palier carré de 20 m à 5 m de haut (cases de 1,5 m).
+	var f := BastideHeightField.flat(Vector2(-30, -30), 1.5, 41, 41, 0.0)
+	var poly := PackedVector2Array([Vector2(-10, -10), Vector2(10, -10), Vector2(10, 10), Vector2(-10, 10)])
+	for j in 41:
+		for i in 41:
+			if Geometry2D.is_point_in_polygon(Vector2(-30 + i * 1.5, -30 + j * 1.5), poly):
+				f.set_at(i, j, 5.0)
+	var pts := PackedVector3Array()
+	for q in poly:
+		pts.append(Vector3(q.x, 0, q.y))
+	var ctx := BastideGardenContext.from_entries([{"kind": "wall", "points": pts, "closed": true,
+		"thickness": BastidePlateauShape.INNER * 2.0, "plateau": true, "level": 5.0}])
+	var flying := 0
+	var kept := 0
+	for e: Array in BastideWildScatter.edges(ctx, 3, 1.0):
+		var p: Vector2 = e[1]
+		var y := BastideWildScatter.ground(ctx, f, p, Vector3(p.x, 0, p.y))
+		if is_nan(y):
+			continue
+		kept += 1
+		if not (is_equal_approx(y, 0.0) or is_equal_approx(y, 5.0)):
+			flying += 1
+	check(kept > 20 and flying == 0, "plantes au pied et sur le palier, aucune à mi-mur (%d posées, %d en l'air)" % [kept, flying])
+	check(is_nan(BastideWildScatter.ground(ctx, f, Vector2(10.5, 0), Vector3(10.5, 0, 0))), "pas de plante dans le fruit du mur")
+	check(is_nan(BastideWildScatter.ground(ctx, f, Vector2(9.5, 0), Vector3(9.5, 0, 0))), "pas de plante sur le couronnement")
 
 
 func _test_trees_stay_outside() -> void:

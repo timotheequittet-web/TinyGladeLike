@@ -152,6 +152,8 @@ func _run() -> void:
 		# Même angle que la référence : de face, en hauteur, un peu de côté.
 		[Vector3(0, g + 110, 1), Vector3(0, g, 0), 60.0, "cite_dessus"],
 		[Vector3(30, g + 30, 62), Vector3(-2, g + 8, -14), 50.0, "cite_ensemble"],
+		# De près, le long des murs de palier : rien ne doit flotter devant le parement.
+		[Vector3(44, g + 9, 14), Vector3(26, g + 6, -6), 55.0, "cite_palier"],
 		[Vector3(14, g + 9, 36), Vector3(0, g + 9, -10), 58.0, "cite_escaliers"],
 		[Vector3(-20, g + 12, 30), Vector3(4, g + 8, -8), 55.0, "cite_rempart"],
 		[Vector3(10, g + 18, -6), Vector3(-2, g + 15, -34), 60.0, "cite_sommet"],

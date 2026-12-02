@@ -167,6 +167,51 @@ static func _free(ctx: BastideGardenContext, p: Vector2, own_path: int, overflow
 	return true
 
 
+## Au-delà de ce dénivelé (m) entre les coins d'une case du relief, la case est
+## coupée par un mur de palier : sa hauteur interpolée flotte dans le vide.
+const CLIFF := 0.6
+
+
+## Hauteur du vrai sol sous une plante : `p` dans le repère du contexte (xz), `w` le
+## même point en monde. NAN : pas de sol ici (dans un mur de palier, sur son
+## couronnement), la plante n'est pas posée.
+## Le relief est une grille : au bord d'un palier, une case mêle le haut et le bas et
+## sa hauteur interpolée tombe à mi-mur. Dans le palier, le sol est à son niveau ;
+## au pied, au plus bas des coins de la case.
+static func ground(ctx: BastideGardenContext, field: BastideHeightField, p: Vector2, w: Vector3) -> float:
+	var h := field.height(w.x, w.z)
+	var drop := field.cell_drop(w.x, w.z)
+	var top := -INF
+	var near := false
+	if ctx:
+		for e: Dictionary in ctx.walls:
+			if not bool(e.get("plateau", false)) or not (e["rect"] as Rect2).grow(4.0).has_point(p):
+				continue
+			var pts: PackedVector3Array = e["points"]
+			var poly := PackedVector2Array()
+			for q in pts:
+				poly.append(Vector2(q.x, q.z))
+			var lv := float(e.get("level", 0.0))
+			var d := _dist_line(pts, true, p)
+			if Geometry2D.is_point_in_polygon(p, poly):
+				# Couronnement et dalles du haut du mur : pas de terre.
+				if d < BastidePlateauShape.THICK + 0.15:
+					return NAN
+				top = maxf(top, lv)
+			else:
+				# Au pied : le parement a du fruit, il avance avec la hauteur du mur.
+				var foot := BastidePlateauShape.BATTER * maxf(lv - field.min_corner(w.x, w.z), 0.0)
+				if d < foot + 0.35:
+					return NAN
+				near = near or d < field.cell * 2.0
+	if top > -INF:
+		return top
+	if drop <= CLIFF:
+		return h
+	# Case coupée sans palier connu (falaise, entaille) : seulement au pied d'un palier.
+	return field.min_corner(w.x, w.z) if near else NAN
+
+
 static func _near_poly(fp: PackedVector2Array, p: Vector2, margin: float) -> bool:
 	if fp.size() < 3:
 		return false

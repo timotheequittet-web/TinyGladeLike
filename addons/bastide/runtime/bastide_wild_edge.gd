@@ -26,7 +26,7 @@ var _edges_dirty := true
 var _edges_timer := 0.0
 var _meadow_center := Vector2(INF, INF)
 var _detail := -1.0
-var _field: BastideHeightField
+var _terrain: BastideTerrain
 
 
 func _ready() -> void:
@@ -66,6 +66,18 @@ static func _item(kind: int) -> Dictionary:
 	return {}
 
 
+## Le relief change (palier posé, déplacé, effacé) : la lisière se repose dessus.
+func _watch_terrain() -> void:
+	var t := BastideTerrain.find(self)
+	if t == _terrain:
+		return
+	if _terrain and is_instance_valid(_terrain) and _terrain.changed.is_connected(_dirty):
+		_terrain.changed.disconnect(_dirty)
+	_terrain = t
+	if _terrain:
+		_terrain.changed.connect(_dirty)
+
+
 func _dirty() -> void:
 	_edges_dirty = true
 	_edges_timer = 0.5
@@ -80,6 +92,7 @@ func _process(delta: float) -> void:
 	visible = on
 	if not on or site == null:
 		return
+	_watch_terrain()
 	if not is_equal_approx(d, _detail):
 		_detail = d
 		_edges_dirty = true
@@ -113,8 +126,9 @@ func _focus() -> Vector3:
 
 ## Remplit les MultiMesh d'un coup (tampon brut : 12 flottants de repère + 4 de couleur).
 func _fill() -> void:
-	if _field == null:
-		_field = BastideTerrain.field_for(self)
+	# Toujours le relief du moment : un palier ajouté ou effacé le remplace.
+	var field := BastideTerrain.field_for(self)
+	var ctx := site.context()
 	var xf := site.global_transform
 	var lists := {}
 	for kind in _mmis:
@@ -125,7 +139,11 @@ func _fill() -> void:
 			continue
 		var p2: Vector2 = e[1]
 		var w := xf * Vector3(p2.x, 0.0, p2.y)
-		w.y = _field.height(w.x, w.z) if _field else w.y
+		if field:
+			# Pas de sol ici (mur de palier) : pas de plante plutôt qu'une plante en l'air.
+			w.y = BastideWildScatter.ground(ctx, field, p2, w)
+			if is_nan(w.y):
+				continue
 		var b := Basis(Vector3.UP, float(e[2]))
 		var col: Color = e[3]
 		var buf: PackedFloat32Array = lists[kind]

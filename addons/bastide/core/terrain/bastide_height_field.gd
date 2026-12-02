@@ -67,6 +67,30 @@ func height(x: float, z: float) -> float:
 	return lerpf(lerpf(a, b, tx), lerpf(c, d, tx), tz)
 
 
+## Hauteurs des quatre coins de la case qui contient (x, z).
+func _corners(x: float, z: float) -> Array[float]:
+	if width < 2 or depth < 2:
+		var h := heights[0] if heights.size() > 0 else 0.0
+		return [h, h, h, h]
+	var ix := mini(int(clampf((x - origin.x) / cell, 0.0, width - 1.0)), width - 2)
+	var iz := mini(int(clampf((z - origin.y) / cell, 0.0, depth - 1.0)), depth - 2)
+	var i := iz * width + ix
+	return [heights[i], heights[i + 1], heights[i + width], heights[i + width + 1]]
+
+
+## Dénivelé (m) entre les coins de la case qui contient (x, z). Grand : la case est à
+## cheval sur un mur de palier, sa hauteur interpolée tombe dans le vide.
+func cell_drop(x: float, z: float) -> float:
+	var c := _corners(x, z)
+	return maxf(maxf(c[0], c[1]), maxf(c[2], c[3])) - minf(minf(c[0], c[1]), minf(c[2], c[3]))
+
+
+## Plus bas des coins de la case qui contient (x, z) : le sol au pied d'un palier.
+func min_corner(x: float, z: float) -> float:
+	var c := _corners(x, z)
+	return minf(minf(c[0], c[1]), minf(c[2], c[3]))
+
+
 func height_v(p: Vector3) -> float:
 	return height(p.x, p.z)
 

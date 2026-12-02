@@ -585,12 +585,27 @@ func _linked_houses(house: Dictionary) -> Dictionary:
 	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
 	if hp.size() < 3:
 		return {"doors": doors, "polys": polys}
+	# Maison de ville (« mitoyen ») : le mur commun reste plein, pas de passage.
+	var party := bool(house.get("mitoyen", false))
+	var box := AABB(hp[0], Vector3.ZERO)
+	for v in hp:
+		box = box.expand(v)
+	box = box.grow(0.5)
 	for id in _records:
 		var o: Dictionary = _records[id]
 		if o.get("kind", "") != "house" or o == house:
 			continue
 		var op: PackedVector3Array = o["points"]
-		if op == hp:
+		if op == hp or op.is_empty():
+			continue
+		# Loin : inutile de comparer les murs un à un (une ville compte des centaines
+		# de maisons).
+		var obox := AABB(op[0], Vector3.ZERO)
+		for v in op:
+			obox = obox.expand(v)
+		obox.position.y = box.position.y
+		obox.size.y = box.size.y
+		if not box.intersects(obox):
 			continue
 		var linked := false
 		for i in hp.size():
@@ -613,7 +628,8 @@ func _linked_houses(house: Dictionary) -> Dictionary:
 				var t1 := minf(L, maxf((c - a).dot(dir), (d - a).dot(dir)))
 				if t1 - t0 < 2.0:
 					continue
-				doors.append(Vector2(i, snappedf((t0 + t1) * 0.5 / L, 0.01)))
+				if not party:
+					doors.append(Vector2(i, snappedf((t0 + t1) * 0.5 / L, 0.01)))
 				linked = true
 		if linked:
 			polys.append(op)

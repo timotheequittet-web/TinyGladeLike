@@ -29,9 +29,9 @@ const BASE_SCALE := {"cedre": 1.8, "chene": 1.5, "hetre": 1.5, "camphrier": 1.3,
 ## Rayon de couronne relatif à la hauteur (espacement).
 const CROWN := {"cedre": 0.17, "chene": 0.3, "hetre": 0.28, "camphrier": 0.3, "momiji": 0.36, "sakura": 0.42, "matsu": 0.36}
 ## Taille de case des groupes d'instances : chaque groupe s'efface selon sa propre distance.
-const CHUNK := 64.0
+const CHUNK := 96.0
 const SIZE_STEP := 0.25
-const VARIANTS := 3
+const VARIANTS := 2
 const NEAR_CROWN := 75.0      # au-delà : couronnes lointaines (peu de grandes cartes)
 const SHADOW_RANGE := 160.0
 const PLANT_RANGE := 55.0
@@ -105,7 +105,10 @@ static func plan(points: PackedVector3Array, seed: int, kind: int, tree_scale: f
 		# Trois modèles par bois (choisis par la seed) au lieu de huit : chaque modèle
 		# est un groupe d'instances, donc un appel de dessin par partie de l'arbre.
 		var variant := posmod(seed, 8) + int(BastideRng.unit(k + 5) * VARIANTS) * 3
-		trees.append({"species": species, "variant": variant, "size": size,
+		# Un seul maillage par essence (taille de base) : grand ou petit passe dans
+		# l'échelle de l'instance.
+		var mesh_size := maxf(snappedf(float(BASE_SCALE[species]) * tree_scale, 0.1), 0.1)
+		trees.append({"species": species, "variant": variant, "size": size, "mesh_size": mesh_size,
 			"pos": Vector3(q.x, y, q.y), "rot": BastideRng.unit(k + 6) * TAU,
 			"jitter": lerpf(0.94, 1.06, BastideRng.unit(k + 7)), "spacing": spacing, "crown_r": crown_r, "trunk_r": trunk_r})
 	# Sous-bois.
@@ -206,7 +209,7 @@ static func build(points: PackedVector3Array, seed: int, kind: int, tree_scale: 
 		# Tailles par crans de SIZE_STEP (le reste passe dans l'échelle) : moins de
 		# maillages différents, donc des groupes d'instances plus gros et bien moins
 		# d'appels de dessin dans une grande ville.
-		var sz := maxf(snappedf(float(t["size"]), SIZE_STEP), SIZE_STEP)
+		var sz := float(t.get("mesh_size", maxf(snappedf(float(t["size"]), SIZE_STEP), SIZE_STEP)))
 		var near := BastideKitNature.tree(sp, t["variant"], sz)
 		var far := BastideKitNature.tree(sp, t["variant"], sz, true)
 		var xf := Transform3D(Basis(Vector3.UP, t["rot"]).scaled(Vector3.ONE * float(t["jitter"]) * float(t["size"]) / sz), t["pos"])

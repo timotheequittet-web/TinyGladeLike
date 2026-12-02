@@ -60,13 +60,16 @@ static func plan(seed: int, opts := {}) -> Dictionary:
 		recs.append(rec)
 
 	# --- Grande rue : de la porte au palais, en ligne droite (un escalier par mur) --
+	# Chaque mur est franchi bien perpendiculairement (l'escalier du palier suit le
+	# chemin) ; l'emprise de chaque escalier est gardée libre de maisons.
+	var stairs: Array = []
 	var gate_out := _at(p, front, _ring_r(p, 0, front) + 34.0)
 	var top_edge := _ring_r(p, n_rings, front)
 	var main_pts: Array = [_xyz(gate_out)]
-	for k in n_rings + 1:
-		main_pts.append(_xyz(_at(p, front, _ring_r(p, k, front) - (2.0 if k < n_rings else 10.0))))
-	main_pts.append(_xyz(_at(p, front, top_edge - 26.0)))
+	main_pts.append_array(_climb(p, front, n_rings, MAIN_W, stairs))
+	main_pts.append(_xyz(_at(p, front, top_edge - 6.0)))
 	recs.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": MAIN_W, "points": main_pts})
+	_corridors(main_pts, MAIN_W, stairs)
 
 	# --- Venelles en escaliers, de part et d'autre de la grande rue -----------------
 	var alleys: Array = [front]   # angles où les rangées de maisons s'interrompent
@@ -84,18 +87,18 @@ static func plan(seed: int, opts := {}) -> Dictionary:
 		if born > age:
 			continue
 		used_alleys.append(a)
-		var ap: Array = []
-		for k in n_rings:
-			ap.append(_xyz(_at(p, a, _ring_r(p, k, a) + (3.0 if k == 0 else -1.0))))
+		var ap: Array = [_xyz(_at(p, a, _ring_r(p, 0, a) + 16.0))]
+		ap.append_array(_climb(p, a, n_rings - 1, ALLEY_W, stairs))
 		ap.append(_xyz(_at(p, a, _ring_r(p, n_rings, a) + 1.5)))
 		recs.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": ALLEY_W, "points": ap})
+		_corridors(ap, ALLEY_W, stairs)
 
 	# --- Paliers habités : rue à plat et deux rangées de maisons collées -----------
 	var houses := 0
 	var gardens := 0
 	var plaza_k := mini(1, n_rings - 1)
 	for k in n_rings:
-		var lots := _band_lots(p, k, used_alleys, plaza_k)
+		var lots := _band_lots(p, k, used_alleys, plaza_k, stairs)
 		var built: Array = []
 		var arc := _arc(p, k)
 		var green: Array = []
@@ -135,7 +138,7 @@ static func plan(seed: int, opts := {}) -> Dictionary:
 			if int(lot["row"]) == 1:
 				floors = mini(floors, 2)   # côté vide : on garde la vue sur la vallée
 			recs.append({"kind": "house", "seed": next_seed.call(), "style": style, "floors": floors,
-				"shape": 0, "door": 0, "points": lot["quad"]})
+				"shape": 0, "door": 0, "mitoyen": true, "points": lot["quad"]})
 			houses += 1
 		# Parcelles pas encore nées mais voisines de la ville : potagers.
 		for lot: Dictionary in lots:
@@ -218,17 +221,13 @@ static func _xyz(v: Vector2) -> Array:
 static func _band(p: Dictionary, k: int, th: float) -> Dictionary:
 	var r_out := _ring_r(p, k, th) - EDGE_OUT
 	var r_in := _ring_r(p, k + 1, th) + EDGE_IN
-	var usable := r_out - r_in - STREET_W
-	var d_in := 0.0
-	var d_out := 0.0
-	if usable >= 15.0:
-		d_in = minf(11.0, usable * 0.55)
-		d_out = minf(10.0, usable - d_in)
-	elif usable >= 7.0:
-		d_in = minf(11.0, usable)
+	var usable := maxf(r_out - r_in - STREET_W, 0.0)
+	# Tout varie en continu avec la largeur du palier (sinon la rue ferait des
+	# sauts) : une seule rangée côté colline sur un palier étroit, deux sur un large.
+	var share := lerpf(0.5, 1.0, smoothstep(5.0, 7.0, usable)) * lerpf(1.0, 0.55, smoothstep(13.0, 17.0, usable))
+	var d_in := minf(11.0, usable * share)
+	var d_out := minf(10.0, usable - d_in)
 	var r_street := r_in + d_in + STREET_W * 0.5
-	if d_in == 0.0:
-		r_street = (r_in + r_out) * 0.5
 	return {"r_in": r_in, "r_out": r_out, "d_in": d_in, "d_out": d_out, "r_street": r_street}
 
 
@@ -238,7 +237,7 @@ static func _street_r(p: Dictionary, k: int, th: float) -> float:
 
 ## Parcelles le long de la rue du palier k : façades de 5 à 9 m, collées, coupées
 ## au droit des venelles et de la grande rue (et de la place).
-static func _band_lots(p: Dictionary, k: int, alleys: Array, plaza_k: int) -> Array:
+static func _band_lots(p: Dictionary, k: int, alleys: Array, plaza_k: int, stairs: Array = []) -> Array:
 	var seed: int = p["seed"]
 	var front: float = p["front"]
 	var lots: Array = []
@@ -257,29 +256,94 @@ static func _band_lots(p: Dictionary, k: int, alleys: Array, plaza_k: int) -> Ar
 			var mid := th + dth * 0.5
 			# Trous : venelles, grande rue (plus large), place du marché.
 			var blocked := false
-			for a: float in alleys:
-				var half := (MAIN_W if a == front else ALLEY_W) * 0.5 + 0.8
-				if k == plaza_k and a == front:
-					half = PLAZA_HALF
-				if absf(angle_difference(a, mid)) * r_face < half + w * 0.5:
-					blocked = true
-					break
+			# (venelles et grande rue : couloirs dans `stairs` ; ici, la place)
+			if k == plaza_k and absf(angle_difference(front, mid)) * r_face < PLAZA_HALF + w * 0.5:
+				blocked = true
 			if blocked or depth < 6.0:
 				th += 1.0 / maxf(r_face, 8.0)   # avance d'un mètre
 				continue
-			var r_back := r_face - depth if row == 0 else r_face + depth
-			# Profondeur un peu variable : les façades restent alignées sur la rue, les
-			# arrières dentelés.
-			r_back += (BastideRng.randf_at(seed, "ld", k * 5000 + row * 2500 + i) - 0.5) * 1.6 * (1.0 if row == 0 else -1.0)
-			var a0 := _at(p, th, r_face)
-			var a1 := _at(p, th + dth, r_face)
-			var b1 := _at(p, th + dth, r_back)
-			var b0 := _at(p, th, r_back)
+			# Chaque coin suit la rue et le palier à son angle (façades collées à la rue,
+			# arrières au mur) ; profondeur un peu variable : arrières dentelés.
+			var jit := (BastideRng.randf_at(seed, "ld", k * 5000 + row * 2500 + i) - 0.5) * 1.6
+			var corner := func(t: float, back: bool) -> Vector2:
+				var b := _band(p, k, t)
+				var face: float = b["r_street"] + (-STREET_W * 0.5 if row == 0 else STREET_W * 0.5)
+				if not back:
+					return _at(p, t, face)
+				var dp: float = minf(depth, b["d_in"] if row == 0 else b["d_out"]) - absf(jit)
+				return _at(p, t, face - dp if row == 0 else face + dp)
+			var a0: Vector2 = corner.call(th, false)
+			var a1: Vector2 = corner.call(th + dth, false)
+			var b1: Vector2 = corner.call(th + dth, true)
+			var b0: Vector2 = corner.call(th, true)
+			if a0.distance_to(b0) < 5.5 or a1.distance_to(b1) < 5.5:
+				th += 1.0 / maxf(r_face, 8.0)
+				continue
+			var hit := false
+			for st: PackedVector2Array in stairs:
+				if not Geometry2D.intersect_polygons(PackedVector2Array([a0, a1, b1, b0]), st).is_empty():
+					hit = true
+					break
+			if hit:
+				th += 1.0 / maxf(r_face, 8.0)
+				continue
 			lots.append({"quad": _quad(a0, a1, b1, b0), "th": wrapf(mid, -PI, PI), "dth": dth * 0.5,
 				"w": w, "row": row, "i": i})
 			th += dth
 			i += 1
 	return lots
+
+
+## Escaliers d'un chemin qui monte tout droit dans la direction th, du bas de la
+## ville jusqu'au mur k_last compris : à chaque mur, le chemin arrive dans l'axe de
+## la normale au mur (sur STAIR_RUN m en bas, LANDING m en haut), et l'emprise de
+## l'escalier, élargie de STAIR_MARGIN, va dans `stairs` (rectangle, monde xz).
+static func _climb(p: Dictionary, th: float, k_last: int, width: float, stairs: Array) -> Array:
+	var pts: Array = []
+	for k in k_last + 1:
+		var x := _ring_point(p, k, th)
+		var n := _normal_out(p, k, th)
+		var run := STAIR_RUN
+		if k > 0:
+			run = minf(STAIR_RUN, _ring_r(p, k - 1, th) - _ring_r(p, k, th) - EDGE_OUT - 1.0)
+		pts.append(_xyz(x - n * run))
+		pts.append(_xyz(x + n * LANDING))
+		var t := Vector2(-n.y, n.x) * (width * 0.5 + 0.7 + STAIR_MARGIN)
+		var lo := x - n * (STAIR_RUN + 0.5)
+		var hi := x + n * (LANDING + 0.5)
+		stairs.append(PackedVector2Array([lo - t, lo + t, hi + t, hi - t]))
+	return pts
+
+
+## Couloirs libres le long d'un chemin (largeur + jour de chaque côté) : aucune
+## maison n'y empiète, un passant y circule toujours.
+static func _corridors(pts: Array, width: float, out: Array) -> void:
+	var hw := width * 0.5 + 0.6
+	for i in range(pts.size() - 1):
+		var a := Vector2(pts[i][0], pts[i][2])
+		var b := Vector2(pts[i + 1][0], pts[i + 1][2])
+		if a.distance_to(b) < 0.01:
+			continue
+		var d := (b - a).normalized()
+		var t := Vector2(-d.y, d.x) * hw
+		a -= d * hw
+		b += d * hw
+		out.append(PackedVector2Array([a - t, b - t, b + t, a + t]))
+
+
+## Normale du mur du palier k vers l'extérieur (vers le bas), dans la direction th.
+static func _normal_out(p: Dictionary, k: int, th: float) -> Vector2:
+	var e := 0.01
+	var tg := _ring_point(p, k, th + e) - _ring_point(p, k, th - e)
+	var n := Vector2(tg.y, -tg.x).normalized()
+	var radial := _ring_point(p, k, th) - (p["c"] as Vector2)
+	return n if n.dot(radial) > 0.0 else -n
+
+
+const STAIR_RUN := 11.0
+const LANDING := 2.5
+## Jour laissé entre un escalier (parapets compris) et les maisons voisines.
+const STAIR_MARGIN := 1.2
 
 
 ## Quadrilatère, arête 0 = la façade sur rue (porte), sens de rotation habituel.
@@ -362,8 +426,12 @@ static func _summit(p: Dictionary, y: float, style: String, next_seed: Callable)
 		out.append({"kind": "house", "seed": next_seed.call(), "style": style, "floors": 2, "shape": 1, "door": 0,
 			"points": rect.call(s * 27.0, hall_z + 6.0, 7.0, 11.0)})
 	# Cour pavée entre la grande rue et la salle.
-	var court: Array = [_xyz(mid + fwd * (hall_z + 10.0)), _xyz(mid + fwd * (r_front - 4.0))]
+	var court: Array = [_xyz(mid + fwd * (hall_z + 10.0)), _xyz(mid + fwd * maxf(depth * 0.5 - 4.0, hall_z + 12.0))]
 	out.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": 20.0, "points": court})
+	# Allée devant les ailes, qui rejoint la cour.
+	var wz := hall_z + 6.0 + 11.0 + 2.2
+	out.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": 3.6,
+		"points": [_xyz(mid - right * 31.0 + fwd * wz), _xyz(mid + fwd * wz), _xyz(mid + right * 31.0 + fwd * wz)]})
 	# Jardin derrière : étang et pins.
 	var pc := mid - fwd * (depth * 0.22)
 	var pond: Array = []

@@ -135,6 +135,10 @@ func _run() -> void:
 				site.node_of(id).rebuild()
 		for i in 200:
 			await process_frame
+	if OS.has_environment("CHECK"):
+		_check_layout(site)
+		quit()
+		return
 	print("sol g = ", g)
 	for id in site.ids():
 		var n := site.node_of(id) as Node3D
@@ -292,7 +296,10 @@ func _run() -> void:
 		for i in int(OS.get_environment("VIEW_FRAMES")) if OS.has_environment("VIEW_FRAMES") else 20:
 			await process_frame
 		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(v2[3] + ".png"))
-		print("capture ", v2[3])
+		var vp_rid := root.get_viewport().get_viewport_rid()
+		print("capture ", v2[3], " : appels de dessin ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			" + ombres ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
+			", objets ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
 	quit()
 
 
@@ -685,6 +692,21 @@ func _door_paths(site: BastideBuildSite, first_id: int) -> Array:
 		var r: Dictionary = site.get_record(id)
 		if r.get("kind") == "path" and (float(r.get("width", 0.0)) > 2.0 or int(r.get("seed", 0)) == 90):
 			streets.append(r)
+	# Un chemin de porte ne franchit jamais le mur d'un palier (il passerait par-dessus).
+	var plateaus: Array = []
+	for id in site.ids():
+		var r: Dictionary = site.get_record(id)
+		if r.get("kind") == "plateau":
+			var poly := PackedVector2Array()
+			for q: Variant in r.get("points", []):
+				var v: Vector3 = q if q is Vector3 else Vector3(q[0], q[1], q[2])
+				poly.append(Vector2(v.x, v.z))
+			plateaus.append(poly)
+	var same_level := func(a: Vector3, b: Vector3) -> bool:
+		for poly: PackedVector2Array in plateaus:
+			if Geometry2D.is_point_in_polygon(Vector2(a.x, a.z), poly) != Geometry2D.is_point_in_polygon(Vector2(b.x, b.z), poly):
+				return false
+		return true
 	var out: Array = []
 	var n := 0
 	for id in site.ids():
@@ -704,7 +726,7 @@ func _door_paths(site: BastideBuildSite, first_id: int) -> Array:
 				var pts: PackedVector3Array = sr["points"]
 				for k in pts.size() - 1:
 					var q := Geometry3D.get_closest_point_to_segment(dpos, Vector3(pts[k].x, dpos.y, pts[k].z), Vector3(pts[k + 1].x, dpos.y, pts[k + 1].z))
-					if (q - dpos).dot(dout) > 0.5 and q.distance_to(dpos) < best.distance_to(dpos):
+					if (q - dpos).dot(dout) > 0.5 and q.distance_to(dpos) < best.distance_to(dpos) and same_level.call(dpos, q):
 						best = q
 			if best == Vector3.INF or best.distance_to(dpos) > 14.0:
 				continue
@@ -764,3 +786,86 @@ func _scene_stats(root: Node) -> void:
 	keys.sort_custom(func(x, y) -> bool: return cat[x]["tri"] > cat[y]["tri"])
 	for k in keys:
 		print("STATS ", k, " ", cat[k])
+
+
+## Contrôle : escaliers qui mordent une maison, maisons qui se chevauchent, chemins
+## qui traversent une maison (un PNJ doit pouvoir passer partout).
+func _check_layout(site: BastideBuildSite) -> void:
+	var houses: Array = []   # [id, PackedVector2Array]
+	var stairs: Array = []   # [id palier, PackedVector2Array]
+	var paths: Array = []    # [id, PackedVector2Array centre, largeur]
+	for id in site.ids():
+		var r: Dictionary = site.get_record(id)
+		var nd := site.node_of(id)
+		var poly := PackedVector2Array()
+		for q: Variant in r.get("points", []):
+			var v: Vector3 = q if q is Vector3 else Vector3(q[0], q[1], q[2])
+			poly.append(Vector2(v.x, v.z))
+		match String(r.get("kind", "")):
+			"house":
+				houses.append([id, poly])
+			"path":
+				paths.append([id, poly, float(r.get("width", 1.5))])
+			"plateau":
+				if nd:
+					for st: Dictionary in nd.last_anchors.get("stair_list", []):
+						var x: Vector2 = st["x"]
+						var n: Vector2 = st["n"]
+						var t := Vector2(-n.y, n.x) * (float(st["hw"]) + BastidePlateauShape.GUARD_THICK)
+						var lo := x - n * BastidePlateauShape.INNER
+						var hi := x + n * (int(st["count"]) * BastidePlateauShape.RUN + 0.3)
+						stairs.append([id, PackedVector2Array([lo - t, lo + t, hi + t, hi - t]), st])
+	var bad_stair := 0
+	for st: Array in stairs:
+		for h: Array in houses:
+			var inter := Geometry2D.intersect_polygons(h[1], st[1])
+			var a := 0.0
+			for ip: PackedVector2Array in inter:
+				a += absf(BastidePolygon.signed_area(ip))
+			if a > 0.05:
+				bad_stair += 1
+				print("CHECK escalier (palier %d) dans maison %d : %.2f m², vers %s ; escalier %s" % [st[0], h[0], a, h[1][0], st[2]])
+	var bad_house := 0
+	for i in houses.size():
+		for j in range(i + 1, houses.size()):
+			var inter := Geometry2D.intersect_polygons(houses[i][1], houses[j][1])
+			var a := 0.0
+			for ip: PackedVector2Array in inter:
+				a += absf(BastidePolygon.signed_area(ip))
+			if a > 0.3:
+				bad_house += 1
+				print("CHECK maisons %d et %d se chevauchent : %.2f m²" % [houses[i][0], houses[j][0], a])
+	var bad_path := 0
+	for pa: Array in paths:
+		var line: PackedVector2Array = pa[1]
+		for h: Array in houses:
+			var core := Geometry2D.offset_polygon(h[1], -0.6)
+			if core.is_empty():
+				continue
+			var hit := false
+			for k in range(line.size() - 1):
+				if not Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([line[k], line[k + 1]]), core[0]).is_empty():
+					hit = true
+					break
+			if hit:
+				bad_path += 1
+				print("CHECK chemin %d traverse la maison %d vers %s" % [pa[0], h[0], h[1][0]])
+	var far_door := 0
+	for h: Array in houses:
+		var node := site.node_of(int(h[0])) as BastideBuilding
+		if node == null:
+			continue
+		for dd: Dictionary in node.describe().get("doors", []):
+			var dp: Vector3 = dd["pos"]
+			var d2 := Vector2(dp.x, dp.z)
+			var best := INF
+			for pa: Array in paths:
+				var line: PackedVector2Array = pa[1]
+				for k in range(line.size() - 1):
+					best = minf(best, d2.distance_to(Geometry2D.get_closest_point_to_segment(d2, line[k], line[k + 1])) - float(pa[2]) * 0.5)
+			if best > 1.5:
+				far_door += 1
+				print("CHECK porte loin d'une rue : maison %d, %.1f m, porte %s vers %s" % [h[0], best, dp, dd["out"]])
+	print("CHECK portes à plus d'1,5 m d'un chemin : %d" % far_door)
+	print("CHECK bilan : %d maisons, %d escaliers ; escalier dans une maison : %d, maisons qui se chevauchent : %d, chemins dans une maison : %d" \
+		% [houses.size(), stairs.size(), bad_stair, bad_house, bad_path])

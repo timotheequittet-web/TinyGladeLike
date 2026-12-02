@@ -9,6 +9,14 @@ extends RefCounted
 ## serpentement) et place les pièces ; build() les dessine.
 
 const ROLE_GRAVEL := BastideGardenMesher.ROLE_GRAVEL
+## Largeur à partir de laquelle un chemin devient une rue (terre battue pavée).
+const STREET_WIDTH := 2.5
+## Pas des dalles des rues (m).
+const PAVE_PITCH := 0.62
+## Terre battue des rues et des avenues.
+const EARTH := Color(0.55, 0.47, 0.37)
+## Dalles des rues : granit gris chaud.
+const PAVE := Color(0.57, 0.55, 0.51)
 
 
 ## Plan du chemin : {center, width, stones, edging, lanterns, step_stones, door_start, door_end}.
@@ -39,8 +47,41 @@ static func plan(points: PackedVector3Array, seed: int, gs: BastideGardenStyle, 
 	var cum := BastidePolyline.cumulative(center)
 	var total := cum[cum.size() - 1]
 
+	# Rue ou avenue (large) : terre battue pavée de dalles irrégulières (ishidatami),
+	# serrées au milieu, de plus en plus clairsemées vers les bords où la terre reprend.
+	var street := w >= STREET_WIDTH
+	out["street"] = street
+	out["paving"] = []
+	if street:
+		var row := 0
+		var s := 0.35
+		while s < total - 0.3:
+			var at := _at(center, cum, s)
+			var p: Vector3 = at[0]
+			var dir: Vector3 = at[1]
+			var side := BastidePolyline.right_of(dir)
+			var hw := w * 0.5 - 0.25
+			var x := -hw + (0.42 if row % 2 == 0 else 0.0) * PAVE_PITCH + BastideRng.randf_at(seed, "pave_x0", row) * 0.15
+			var k := 0
+			while x < hw:
+				var key := BastideRng.key(seed, "pave", row * 64 + k)
+				var edge := absf(x) / maxf(hw, 0.1)
+				var keep := 1.0 if edge < 0.6 else lerpf(1.0, 0.3, (edge - 0.6) / 0.4)
+				var r := PAVE_PITCH * (0.5 + BastideRng.randf_at(seed, "pave_r", key) * 0.12)
+				if BastideRng.unit(BastideRng.combine(key, 5)) < keep:
+					var q := p + side * x + dir * BastideRng.signed_at(seed, "pave_y", key) * 0.08
+					var q2 := Vector2(q.x, q.z)
+					if ctx.house_clearance(q2) > 0.2 and ctx.terrace_clearance(q2) > 0.2:
+						out["paving"].append({"pos": q, "radius": r * (1.0 - edge * 0.25),
+							"rot": atan2(dir.z, dir.x) + BastideRng.signed_at(seed, "pave_rot", key) * 0.25,
+							"stretch": 1.0 + BastideRng.randf_at(seed, "pave_st", key) * 0.22, "key": key})
+				x += PAVE_PITCH * (0.92 + BastideRng.randf_at(seed, "pave_dx", key) * 0.2)
+				k += 1
+			s += PAVE_PITCH * 0.86
+			row += 1
+
 	# Pas japonais : pierres en quinconce, espacées d'un pas tranquille.
-	if gs.stepping_stones:
+	if gs.stepping_stones and not street:
 		var stride := 0.8 * pow(w / 1.5, 0.3)
 		var s := 0.55
 		var k := 0
@@ -69,8 +110,9 @@ static func plan(points: PackedVector3Array, seed: int, gs: BastideGardenStyle, 
 		sp.y = center[0].y
 		out["step_stones"].append({"pos": sp, "rot": atan2(dout.z, dout.x) + PI * 0.5, "key": BastideRng.key(seed, key)})
 
-	# Bordure : petites pierres rondes de chaque côté.
-	if gs.path_edging:
+	# Bordure : petites pierres rondes de chaque côté (pas sur les rues : la terre
+	# s'y perd dans l'herbe).
+	if gs.path_edging and not street:
 		for side_sign: float in [-1.0, 1.0]:
 			var s := 0.15
 			var k := 0
@@ -155,7 +197,8 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	# Chaque chemin a sa propre hauteur (au demi-centimètre) : deux chemins qui se
 	# croisent ne se disputent jamais le même plan.
 	var y := 0.022 + float(posmod(seed, 6)) * 0.005
-	var gravel := gs.path_color
+	var street: bool = pl.get("street", false)
+	var gravel := EARTH if street else gs.path_color
 	var lefts := PackedVector3Array()
 	var rights := PackedVector3Array()
 	for i in center.size():
@@ -168,8 +211,18 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	for i in center.size() - 1:
 		var tone := 1.0 + (BastideRng.noise1(seed, "gravel_tone", cum[i] / 3.0) - 0.5) * 0.08
 		var col := Color(gravel.r * tone, gravel.g * tone, gravel.b * tone, 0.0)
-		var col_r := Color(col.r, col.g, col.b, 1.0)
-		mb.add_quad(ROLE_GRAVEL, lefts[i], lefts[i + 1], rights[i + 1], rights[i], Vector3.UP, col, col, col_r, col_r)
+		# Rue : pas de sillons de râteau (alpha nul des deux côtés).
+		var col_r := Color(col.r, col.g, col.b, 0.0 if street else 1.0)
+		# En travers, une bande tous les 0,8 m : posée sur le relief point par point,
+		# une rue large ne laisse pas passer une bosse du sol en son milieu.
+		var cols := maxi(1, ceili(w / 0.8)) if street else 1
+		for c in cols:
+			var t0 := float(c) / cols
+			var t1 := float(c + 1) / cols
+			var ca := Color(col.r, col.g, col.b, lerpf(col.a, col_r.a, t0))
+			var cb := Color(col.r, col.g, col.b, lerpf(col.a, col_r.a, t1))
+			mb.add_quad(ROLE_GRAVEL, lefts[i].lerp(rights[i], t0), lefts[i + 1].lerp(rights[i + 1], t0),
+				lefts[i + 1].lerp(rights[i + 1], t1), lefts[i].lerp(rights[i], t1), Vector3.UP, ca, ca, cb, cb)
 		if with_collision:
 			result.add_box([lefts[i] - Vector3(0, y, 0), lefts[i + 1] - Vector3(0, y, 0), rights[i + 1] - Vector3(0, y, 0),
 				rights[i] - Vector3(0, y, 0), lefts[i] + Vector3(0, 0.05, 0), lefts[i + 1] + Vector3(0, 0.05, 0),
@@ -198,6 +251,13 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	for st: Dictionary in pl["stones"]:
 		BastideGardenMesher.slab(mb, st["pos"], st["radius"], 0.075, st["rot"], st["key"],
 				BastideGardenMesher.tint(gs.stepping_stone_color, BastideGardenMesher.hs(st["key"], 3) * 0.06), 7, 1.25)
+	for st: Dictionary in pl.get("paving", []):
+		var k: int = st["key"]
+		var pc := BastideGardenMesher.tint(PAVE, BastideGardenMesher.hs(k, 3) * 0.08)
+		if BastideGardenMesher.h(k, 6) < 0.2:
+			pc = pc.lerp(Color(0.62, 0.55, 0.45), 0.5)
+		BastideGardenMesher.slab(mb, st["pos"], st["radius"], y + 0.022 + BastideGardenMesher.h(k, 7) * 0.01, st["rot"], k,
+				pc, 7, st["stretch"], y - 0.03)
 	for st: Dictionary in pl["step_stones"]:
 		BastideGardenMesher.slab(mb, st["pos"], 0.4, 0.2, st["rot"], st["key"], gs.stepping_stone_color.lightened(0.04), 8, 1.7)
 	for e: Dictionary in pl["edging"]:
@@ -217,6 +277,6 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 		lights.append((l["pos"] as Vector3) + Vector3(0, 1.05, 0))
 	result.anchors = {"center": center, "width": w, "lights": lights}
 	result.stats = {"triangles": mb.triangle_count, "length": snappedf(cum[cum.size() - 1], 0.01),
-		"stones": (pl["stones"] as Array).size(), "lanterns": (pl["lanterns"] as Array).size(),
+		"stones": (pl["stones"] as Array).size(), "paving": (pl.get("paving", []) as Array).size(), "lanterns": (pl["lanterns"] as Array).size(),
 		"doors": int(not (pl["door_start"] as Dictionary).is_empty()) + int(not (pl["door_end"] as Dictionary).is_empty())}
 	return result

@@ -62,7 +62,10 @@ func _run() -> void:
 		site.clear(false)
 	var terrain := BastideTerrain.find(site)
 	var g := terrain.base_field.height(0, 0)
-	var data := _capital_records(g)
+	# QUICK : seulement la porte, l'avenue, une rue et le donjon (au sol), pour
+	# juger vite ces pièces de près.
+	var quick := OS.get_environment("QUICK") != ""
+	var data := _quick_records() if quick else _capital_records(g)
 	if OS.get_environment("KEEP") != "":
 		var keep := OS.get_environment("KEEP").split(",")
 		var kept := []
@@ -233,6 +236,14 @@ func _run() -> void:
 		[Vector3(-40, g + 30, -10), Vector3(-62, g + 7, -50), 55.0, "jardin_eau"],
 		[Vector3(60, g + 22, 110), Vector3(30, g, 70), 55.0, "rizieres"],
 	]
+	if quick:
+		views = [
+			[Vector3(1.5, g + 1.6, 64), Vector3(0, g + 6, 40), 70.0, "q_porte"],
+			[Vector3(14, g + 9, 62), Vector3(0, g + 8, 46), 55.0, "q_porte_biais"],
+			[Vector3(2, g + 1.7, 30), Vector3(0, g + 0.5, 12), 65.0, "q_avenue"],
+			[Vector3(30, g + 14, 20), Vector3(0, g + 14, -20), 50.0, "q_donjon"],
+			[Vector3(12, g + 4, -2), Vector3(0, g + 16, -20), 60.0, "q_donjon_bas"],
+		]
 	if OS.get_environment("ONLY") != "":
 		views = views.filter(func(v3: Array) -> bool: return String(v3[3]) in OS.get_environment("ONLY").split(","))
 	for v2: Array in views:
@@ -263,6 +274,16 @@ func _row(out: Array, seed: int, xs: Array, z0: float, z1: float, floors := 2) -
 ## La capitale (cinq paliers, rues, maisons, jardins, champs) et le hameau paysan.
 ## Chaque maison a sa porte sur une rue ; les petits chemins jusqu'aux seuils sont
 ## ajoutés après la construction (voir _door_paths), quand les portes sont connues.
+func _quick_records() -> Array:
+	return [
+		{"kind": "path", "seed": 7, "style": JP, "width": 6.0, "points": [[0, 0, 70], [0, 0, 50], [0, 0, 30], [0, 0, 10], [0, 0, -6]]},
+		{"kind": "path", "seed": 101, "style": JP, "width": 3.0, "points": [[-30, 0, 20.5], [0, 0, 20.5], [30, 0, 20.5]]},
+		{"kind": "wall", "seed": 3, "style": JP, "closed": false, "height": 11.0,
+			"points": [[-50, 0, 44], [0, 0, 46], [50, 0, 44]]},
+		{"kind": "keep", "seed": 7, "style": JP, "storeys": 5, "points": [[0, 0, -20], [0, 0, -3]]},
+	]
+
+
 func _capital_records(g: float) -> Array:
 	var d: Array = [
 		# --- Paliers ------------------------------------------------------------

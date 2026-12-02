@@ -135,7 +135,7 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 	var fortress := is_fortress(layout, ws) or layout.castle
 	var tower := func(base: Vector3, dir: Vector3, key: int) -> void:
 		if layout.castle:
-			_yagura(mb, col, layout, base, dir, key, ws, with_collision)
+			_yagura(mb, col, layout, base, dir, key, ws, with_collision, style)
 		else:
 			_tower(mb, col, layout, base, dir, key, ws, with_collision)
 	for pi in layout.pillars.size():
@@ -151,7 +151,7 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 				tower.call(co.pos, co.get("dir", Vector3.FORWARD), 500 + ci)
 		for gi in layout.gates.size():
 			if layout.castle:
-				_castle_gate(mb, col, layout, layout.gates[gi], gi, ws, with_collision)
+				_castle_gate(mb, col, layout, layout.gates[gi], gi, ws, with_collision, style)
 			else:
 				_gatehouse(mb, col, layout, layout.gates[gi], gi, ws, with_collision)
 		# Tours de flanquement le long des grands pans, loin des portes et des angles.
@@ -999,7 +999,7 @@ static func _castle_windows(mb: BastideMeshBuilder, o: Vector3, n: Vector3, e: f
 ## éventail, puis deux étages blancs à bas de planches sombres, auvent de tuiles
 ## tout autour du premier, toit à pignons au-dessus du second.
 static func _yagura(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout, base: Vector3,
-		fwd: Vector3, key: int, ws: BastideWallStyle, with_collision: bool) -> void:
+		fwd: Vector3, key: int, ws: BastideWallStyle, with_collision: bool, style: BastideStyle) -> void:
 	fwd = Vector3(fwd.x, 0, fwd.z).normalized() if Vector2(fwd.x, fwd.z).length() > 0.01 else Vector3.FORWARD
 	var right := BastidePolyline.right_of(fwd)
 	var H := layout.height
@@ -1021,7 +1021,8 @@ static func _yagura(mb: BastideMeshBuilder, col: BastideBuildResult, layout: Bas
 		_castle_windows(mb, base, n, a1 + 0.02, a1 * 0.75, y1b + f1 * 0.68, 0.9, 0.55, 2.2)
 	# Auvent de tuiles tout autour, jusqu'au pied du second étage.
 	var a2 := a1 * 0.72
-	var skirt_top := castle_skirt(mb, base, right, fwd, a1, a1, a2, a2, e, 1.1, tan_p, ws, layout.seed, key)
+	castle_roof(mb, null, style, base, right, fwd, a1, a1, e, BastideRoofStyle.RoofType.HIP, 1.1, 30.0, BastideRng.combine(key, 70))
+	var skirt_top := e + style.get_roof_style().thickness + (a1 - a2) * tan(deg_to_rad(30.0)) + 0.2
 	# Second étage et toit à pignons (faîtage le long de `right`).
 	var f2 := f1 * 0.8
 	var y2 := skirt_top - 0.25
@@ -1029,12 +1030,10 @@ static func _yagura(mb: BastideMeshBuilder, col: BastideBuildResult, layout: Bas
 	_castle_box(mb, base, right, fwd, a2, a2, y2, top, 0.0, white, mortar)
 	for n: Vector3 in faces:
 		_castle_windows(mb, base, n, a2 + 0.02, a2 * 0.6, y2 + f2 * 0.55, 0.8, 0.5, 2.0)
-	var ho := a2 + 1.25
-	var rise := ho * tan_p * 1.1
-	var ridge := func(u: float) -> Vector3: return base + right * u + Vector3(0, top + rise, 0)
-	var eave := func(u: float, sd: float) -> Vector3: return base + right * u + fwd * (sd * ho) + Vector3(0, top, 0)
-	_tiled_gable(mb, ridge, eave, -(a2 + 0.7), a2 + 0.7, ws, BastideRng.combine(key, 77), tan_p * 1.1, fwd, true, true)
-	castle_soffit(mb, base, right, fwd, a2 + 0.68, ho - 0.05, top, ws)
+	# Toit à croupes et pignon, faîtage le long de `right` (plan à peine allongé).
+	castle_roof(mb, null, style, base, right, fwd, a2 * 1.12, a2, top, BastideRoofStyle.RoofType.IRIMOYA, 1.3, 33.0,
+		BastideRng.combine(key, 77))
+	var rise := a2 * tan(deg_to_rad(33.0)) + 0.5
 	if with_collision:
 		var k0 := []
 		for yy in [layout.footing, st]:
@@ -1131,8 +1130,8 @@ static func castle_skirt(mb: BastideMeshBuilder, base: Vector3, au: Vector3, av:
 		var x0: float = faces[fi][3]
 		var d1: float = faces[fi][4]
 		var x1: float = faces[fi][5]
-		# Coins relevés (sori) : l'égout descend du coin vers le milieu de la face.
-		var sori := ov * 0.32
+		# Égout droit et net (les coins relevés faisaient un toit qui paraît tordu).
+		var sori := 0.0
 		var oa := base + n * (d0 + ov) - t * (x0 + ov) + Vector3(0, e + sori, 0)
 		var ob := base + n * (d0 + ov) + t * (x0 + ov) + Vector3(0, e + sori, 0)
 		var om := base + n * (d0 + ov) + Vector3(0, e, 0)
@@ -1144,7 +1143,7 @@ static func castle_skirt(mb: BastideMeshBuilder, base: Vector3, au: Vector3, av:
 		mb.add_quad(ROLE_ROOF, oa, om, im, ia, n + Vector3.UP, tc, tc, tl, tl)
 		mb.add_quad(ROLE_ROOF, om, ob, ib, im, n + Vector3.UP, tc, tc, tl, tl)
 		var dk := tc.darkened(0.15)
-		var down := Vector3(0, 0.14, 0)
+		var down := Vector3(0, 0.2, 0)
 		mb.add_quad(ROLE_ROOF, oa - down, om - down, om, oa, n, dk, dk, tc, tc)
 		mb.add_quad(ROLE_ROOF, om - down, ob - down, ob, om, n, dk, dk, tc, tc)
 		var wa := base + n * d0 - t * x0 + Vector3(0, e - 0.12, 0)
@@ -1159,7 +1158,7 @@ static func castle_skirt(mb: BastideMeshBuilder, base: Vector3, au: Vector3, av:
 		for i in ribs:
 			var u := -x1 + 2.0 * x1 * (i + 0.5) / ribs
 			var top_p := base + n * d1 + t * u + Vector3(0, top + 0.02, 0)
-			var bot_p := base + n * (d0 + ov) + t * (u * (x0 + ov) / maxf(x1, 0.01)) + Vector3(0, e + 0.02 + ov * 0.32 * absf(u) / maxf(x1, 0.01), 0)
+			var bot_p := base + n * (d0 + ov) + t * (u * (x0 + ov) / maxf(x1, 0.01)) + Vector3(0, e + 0.02, 0)
 			var dir := (bot_p - top_p).normalized()
 			var side := dir.cross(Vector3.UP).normalized() * 0.06
 			var lift := (n + Vector3.UP).normalized() * 0.05
@@ -1168,12 +1167,85 @@ static func castle_skirt(mb: BastideMeshBuilder, base: Vector3, au: Vector3, av:
 	return top
 
 
+## Auvent droit en appentis (le long de `au`, sur la face de normale n) : de la
+## face (profondeur d_in, hauteur y_in) jusqu'à l'égout (d_out, y_out). Tuiles à
+## côtes, rive épaisse et dessous en planches.
+static func castle_pent(mb: BastideMeshBuilder, o: Vector3, au: Vector3, n: Vector3, hl: float, d_in: float, d_out: float,
+		y_in: float, y_out: float, ws: BastideWallStyle, key: int) -> void:
+	var tile := ws.cap_color.darkened(0.04 + BastideRng.unit(key) * 0.04)
+	var under := ws.cap_wood_color
+	var p := func(u: float, d: float, y: float) -> Vector3: return o + au * u + n * d + Vector3(0, y, 0)
+	var ia: Vector3 = p.call(-hl, d_in, y_in)
+	var ib: Vector3 = p.call(hl, d_in, y_in)
+	var oa: Vector3 = p.call(-hl, d_out, y_out)
+	var ob: Vector3 = p.call(hl, d_out, y_out)
+	var up := n + Vector3.UP
+	mb.add_quad(ROLE_ROOF, oa, ob, ib, ia, up, tile, tile, tile.lightened(0.05), tile.lightened(0.05))
+	var down := Vector3(0, 0.15, 0)
+	var dk := tile.darkened(0.15)
+	mb.add_quad(ROLE_ROOF, oa - down, ob - down, ob, oa, n, dk, dk, tile, tile)
+	mb.add_quad(ROLE_WOOD, ob - down, oa - down, ia - down, ib - down, Vector3.DOWN, under, under, under.darkened(0.25), under.darkened(0.25))
+	for e in 2:
+		var a: Vector3 = ia if e == 0 else ib
+		var b: Vector3 = oa if e == 0 else ob
+		var side := -au if e == 0 else au
+		mb.add_quad(ROLE_ROOF, a - down, b - down, b, a, side, dk, dk, dk, dk)
+	var ribs := maxi(4, floori(2.0 * hl / 0.32))
+	var rc := tile.lightened(0.07)
+	var lift := up.normalized() * 0.05
+	for i in ribs:
+		var u := -hl + 2.0 * hl * (i + 0.5) / ribs
+		var t0: Vector3 = p.call(u, d_in, y_in + 0.02)
+		var t1: Vector3 = p.call(u, d_out, y_out + 0.02)
+		var side := au * 0.06
+		mb.add_quad(ROLE_ROOF, t0 - side + lift, t0 + side + lift, t1 + side + lift, t1 - side + lift, up, rc, rc, rc, rc)
+
+
+## Toit de château construit par le générateur des toits de maisons (égouts qui se
+## relèvent en douceur vers les angles, tuiles rondes, faîtage maçonné, chevrons) :
+## rectangle de demi-côtés hu (le long de au) × hv (le long de av) autour de base,
+## dessous posé sur le haut des murs à eave_y. Renvoie le plan du toit (faîtages).
+static func castle_roof(mb: BastideMeshBuilder, col: BastideBuildResult, style: BastideStyle, base: Vector3,
+		au: Vector3, av: Vector3, hu: float, hv: float, eave_y: float, roof_type: int, overhang: float,
+		pitch: float, seed: int, with_collision := false) -> BastideRoofLayout:
+	var rs := style.get_roof_style().duplicate() as BastideRoofStyle
+	rs.overhang = overhang
+	rs.pitch = pitch
+	rs.chimney_chance = 0.0
+	rs.roof_colors = PackedColorArray([style.get_wall_style().cap_color])
+	rs.eave_curve = maxf(rs.eave_curve, 0.12) * clampf(overhang / 0.95, 1.0, 2.2)
+	var fp := PackedVector2Array()
+	for q in [[-1, -1], [1, -1], [1, 1], [-1, 1]]:
+		var p := base + au * (float(q[0]) * hu) + av * (float(q[1]) * hv)
+		fp.append(Vector2(p.x, p.z))
+	fp = BastidePolygon.ensure_direct(fp)
+	var roof := BastideRoofGenerator.generate(fp, eave_y, rs, roof_type, seed)
+	var st := style.duplicate() as BastideStyle
+	st.roof = rs
+	BastideRoofMesher.build_into(mb, col, roof, st, seed, with_collision)
+	return roof
+
+
+## Milieu et bouts du faîtage horizontal le plus long d'un toit (vide s'il n'y en a pas).
+static func roof_ridge(roof: BastideRoofLayout) -> Array:
+	var best: Array = []
+	var bl := 0.0
+	for arc in roof.arcs:
+		if arc.kind == BastideRoofLayout.ArcKind.RIDGE:
+			var a: Vector3 = arc.a
+			var b: Vector3 = arc.b
+			if absf(a.y - b.y) < 0.05 and a.distance_to(b) > bl:
+				bl = a.distance_to(b)
+				best = [a, b]
+	return best
+
+
 ## Porte de château (yagura-mon) : deux gros poteaux et un linteau de bois sombre,
 ## grands vantaux cloutés ouverts contre le passage, poutres du plafond visibles
 ## par en dessous, et une galerie blanche à toit de tuiles qui enjambe le passage
 ## en prenant appui sur les deux murs.
 static func _castle_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout,
-		g: Dictionary, gi: int, ws: BastideWallStyle, with_collision: bool) -> void:
+		g: Dictionary, gi: int, ws: BastideWallStyle, with_collision: bool, style: BastideStyle) -> void:
 	var w: float = g.width
 	var half := w * 0.5
 	var H := layout.height
@@ -1237,34 +1309,52 @@ static func _castle_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout
 			wood.lightened(0.04), wood.darkened(0.2), true)
 	var o := _gate_point(g, 0.0, 0.0, 0.0)
 	var white := layout.plaster_color
-	# Bas en planches sombres, puis étage blanc en encorbellement sur des consoles.
-	var ym := lerpf(y0, top, 0.42)
-	var jet := 0.55
-	_castle_box(mb, o, g.dir, g.right, span, dv, y0, ym, 1.0, white, mortar)
+	var tan_p := layout.cap_tan * 1.35
+	# Bande de planches sombres au-dessus du linteau, coiffée d'une grosse poutre dont
+	# les abouts en saillie portent un auvent de tuiles (comme aux portes yagura-mon).
+	var ym := y0 + 1.15
+	mb.add_block(ROLE_WOOD, _gate_box(g, -span, span, -dv, dv, y0, ym), 0.0, 0.0, CASTLE_BOARD, CASTLE_BOARD.darkened(0.2), true)
+	mb.add_block(ROLE_WOOD, _gate_box(g, -span - 0.3, span + 0.3, -dv - 0.14, dv + 0.14, ym - 0.5, ym), 0.0, 0.0,
+		wood.lightened(0.04), wood.darkened(0.2), true)
+	var jet := 1.25
 	var cons := wood.lightened(0.06)
-	var nc := maxi(4, floori(2.0 * (span - 0.4) / 1.0))
+	var nc := maxi(4, roundi(2.0 * (span - 0.3) / 1.15))
+	var pent_hi := ym + 0.12 + (jet + 0.4) * tan_p * 0.8
 	for e: float in [-1.0, 1.0]:
 		for k in nc + 1:
-			var u := lerpf(-span + 0.4, span - 0.4, float(k) / nc)
-			var va := e * (dv - 0.05)
+			var u := lerpf(-span + 0.3, span - 0.3, float(k) / nc)
+			var va := e * dv
 			var vb := e * (dv + jet)
-			mb.add_block(ROLE_WOOD, _gate_box(g, u - 0.11, u + 0.11, minf(va, vb), maxf(va, vb), ym - 0.34, ym), 0.0, 0.0,
+			mb.add_block(ROLE_WOOD, _gate_box(g, u - 0.12, u + 0.12, minf(va, vb), maxf(va, vb), ym - 0.46, ym - 0.12), 0.0, 0.0,
 				cons, cons.darkened(0.2), true)
-		# Sablière qui court sur les consoles.
-		var vs := e * (dv + jet - 0.12)
-		mb.add_block(ROLE_WOOD, _gate_box(g, -span - 0.2, span + 0.2, vs - 0.12, vs + 0.12, ym - 0.12, ym + 0.06), 0.0, 0.0,
+		# Panne qui court sur les abouts, puis l'auvent.
+		var vs := e * (dv + jet - 0.14)
+		mb.add_block(ROLE_WOOD, _gate_box(g, -span - 0.25, span + 0.25, vs - 0.13, vs + 0.13, ym - 0.12, ym + 0.08), 0.0, 0.0,
 			wood, wood.darkened(0.2), true)
-	_castle_box(mb, o, g.dir, g.right, span + 0.25, dv + jet, ym, top, 0.0, white, mortar)
+		castle_pent(mb, o, g.dir, (g.right as Vector3) * e, span + 0.3, dv, dv + jet + 0.4, pent_hi, ym + 0.1, ws,
+			BastideRng.combine(key, 20 + int(e > 0.0)))
+	# Galerie blanche, d'aplomb sur les murs, à colombage sombre et bande de fenêtres.
+	_castle_box(mb, o, g.dir, g.right, span, dv, ym, top, 0.0, white, mortar)
+	var bays := maxi(2, roundi(2.0 * span / 1.9))
+	var y_band := lerpf(pent_hi, top, 0.5)
+	var post := CASTLE_BOARD.lightened(0.04)
 	for e: float in [-1.0, 1.0]:
-		_castle_windows(mb, o, (g.right as Vector3) * e, dv + jet + 0.02, span - 0.8, lerpf(ym, top, 0.55), 1.1, 0.6, 2.4)
-	var tan_p := layout.cap_tan * 1.35
-	var ho := dv + jet + 1.4
-	var rise := ho * tan_p
-	var ridge := func(u: float) -> Vector3: return _gate_point(g, u, 0.0, top + rise)
-	var eave := func(u: float, sd: float) -> Vector3: return _gate_point(g, u, sd * ho, top)
-	_tiled_gable(mb, ridge, eave, -(span + 0.95), span + 0.95, ws, key, tan_p, g.right, true, true)
-	# Sous-face (planches de l'avant-toit) : ferme le dessous du toit vu d'en bas.
-	mb.add_block(ROLE_WOOD, _gate_box(g, -(span + 0.93), span + 0.93, -ho + 0.05, ho - 0.05, top - 0.16, top - 0.04), 0.0, 0.0,
-		ws.cap_wood_color, ws.cap_wood_color.darkened(0.25), true)
+		var n: Vector3 = (g.right as Vector3) * e
+		for k in bays + 1:
+			var u := lerpf(-span + 0.12, span - 0.12, float(k) / bays)
+			mb.add_block(ROLE_WOOD, _gate_box(g, u - 0.11, u + 0.11, e * dv - 0.07, e * dv + 0.07, pent_hi - 0.2, top - 0.2), 0.0, 0.0,
+				post, post.darkened(0.2))
+		# Longrine sombre sous les fenêtres et au-dessus.
+		for yb: float in [y_band - 0.72, y_band + 0.55]:
+			mb.add_block(ROLE_WOOD, _gate_box(g, -span, span, e * dv - 0.08, e * dv + 0.08, yb, yb + 0.17), 0.0, 0.0,
+				post, post.darkened(0.2))
+		for k in bays:
+			var u := lerpf(-span + 0.12, span - 0.12, (k + 0.5) / bays)
+			var bw := 2.0 * (span - 0.12) / bays - 0.55
+			_castle_window(mb, _gate_point(g, u, e * dv, y_band - 0.08), n, bw, 0.95)
+	# Toit à croupes et pignon du générateur des maisons, faîtage le long du passage.
+	castle_roof(mb, null, style, o, g.dir, g.right, span, dv, top, BastideRoofStyle.RoofType.IRIMOYA, 1.6, 32.0,
+		BastideRng.combine(key, 9))
+	var rise := dv * tan(deg_to_rad(32.0)) + 0.5
 	if with_collision:
 		col.add_box(_gate_box(g, -span, span, -dv, dv, y0 - 0.12, top + rise * 0.6))

@@ -65,7 +65,8 @@ func _run() -> void:
 	# QUICK : seulement la porte, l'avenue, une rue et le donjon (au sol), pour
 	# juger vite ces pièces de près.
 	var quick := OS.get_environment("QUICK") != ""
-	var data := _quick_records() if quick else _capital_records(g)
+	var ville := OS.get_environment("VILLE") != ""
+	var data := _quick_records() if quick else (_ville_records(g) if ville else _capital_records(g))
 	if OS.get_environment("KEEP") != "":
 		var keep := OS.get_environment("KEEP").split(",")
 		var kept := []
@@ -236,6 +237,17 @@ func _run() -> void:
 		[Vector3(-40, g + 30, -10), Vector3(-62, g + 7, -50), 55.0, "jardin_eau"],
 		[Vector3(60, g + 22, 110), Vector3(30, g, 70), 55.0, "rizieres"],
 	]
+	if ville:
+		views = [
+			[Vector3(170, g + 120, 240), Vector3(0, g, 10), 55.0, "v_ensemble"],
+			[Vector3(0, g + 300, 20), Vector3(0, g, 0), 62.0, "v_dessus"],
+			[Vector3(2.5, g + 2.6, 138), Vector3(0, g + 5, 40), 70.0, "v_avenue"],
+			[Vector3(34, g + 16, 44), Vector3(-6, g + 2, -6), 65.0, "v_place"],
+			[Vector3(80, g + 26, 150), Vector3(80, g + 1, 96), 60.0, "v_marche"],
+			[Vector3(-30, g + 28, 40), Vector3(-96, g + 2, -40), 60.0, "v_temple"],
+			[Vector3(4, g + 9, 2), Vector3(0, g + 14, -110), 60.0, "v_palais"],
+			[Vector3(-60, g + 14, 128), Vector3(-80, g + 2, 84), 62.0, "v_quartier"],
+		]
 	if quick:
 		views = [
 			[Vector3(1.5, g + 1.6, 64), Vector3(0, g + 6, 40), 70.0, "q_porte"],
@@ -274,6 +286,183 @@ func _row(out: Array, seed: int, xs: Array, z0: float, z1: float, floors := 2) -
 ## La capitale (cinq paliers, rues, maisons, jardins, champs) et le hameau paysan.
 ## Chaque maison a sa porte sur une rue ; les petits chemins jusqu'aux seuils sont
 ## ajoutés après la construction (voir _door_paths), quand les portes sont connues.
+## Maison quelconque (style, étages, silhouette, côté de la porte : 0 nord, 1 est,
+## 2 sud, 3 ouest pour un rectangle).
+func _h(seed: int, x0: float, z0: float, x1: float, z1: float, floors := 2, shape := 0, door := 2, style := JP) -> Dictionary:
+	return {"kind": "house", "seed": seed, "style": style, "floors": floors, "shape": shape, "door": door,
+		"points": [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]]}
+
+
+## Rangée de maisons de ville le long d'une rue est-ouest, de xa à xb, entre z0 et
+## z1, largeurs tirées entre wmin et wmax, petit jour entre elles, trou au droit des
+## rues nord-sud (gaps). Étages : `p2` de chances d'en avoir 2 (`p3` pour 3).
+func _street_row(out: Array, seed: int, xa: float, xb: float, z0: float, z1: float, door: int,
+		wmin: float, wmax: float, gap: float, p2: float, p3: float, gaps: Array) -> void:
+	var x := xa
+	var k := 0
+	while x < xb - wmin:
+		var w := lerpf(wmin, wmax, BastideRng.randf_at(seed, "rw", k))
+		var blocked := false
+		for gx: float in gaps:
+			if x < gx + 4.5 and x + w > gx - 4.5:
+				blocked = true
+				x = gx + 4.5
+				break
+		if blocked:
+			continue
+		if x + w > xb:
+			break
+		var u := BastideRng.randf_at(seed, "rf", k)
+		var fl := 3 if u < p3 else (2 if u < p3 + p2 else 1)
+		var dz := BastideRng.randf_at(seed, "rd", k) * 1.5
+		var za := z0 + (dz if door == 0 else 0.0)
+		var zb := z1 - (dz if door == 2 else 0.0)
+		out.append(_h(seed * 100 + k, x, za, x + w, zb, fl, 0, door))
+		x += w + gap * (0.6 + BastideRng.randf_at(seed, "rg", k) * 0.8)
+		k += 1
+
+
+## Plantation d'arbres (bosquet) sur un rectangle.
+func _grove(seed: int, x0: float, z0: float, x1: float, z1: float, kind: int, scale := 0.7, density := 1.0) -> Dictionary:
+	return {"kind": "forest", "seed": seed, "style": JP, "forest_kind": kind, "tree_scale": scale, "density": density,
+		"points": [[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]]}
+
+
+## VRAIE CAPITALE (plan Gemini, 300 × 300 m, nord = z négatif) : avenue de la porte
+## sud à la grande place, palais au nord sur deux terrasses, temple et jardin d'eau
+## à l'ouest, villas et onsen à l'est, quartier populaire au sud-ouest, marché au
+## sud-est ; rizières et hameau paysan hors les murs.
+func _ville_records(g: float) -> Array:
+	var b := g + 0.8
+	var d: Array = [
+		# Sol de la ville, aplani ; terrasse des villas ; deux terrasses du palais.
+		{"kind": "plateau", "seed": 1, "style": JP, "closed": true, "level": b,
+			"points": [[-153, 0, -153], [153, 0, -153], [153, 0, 153], [-153, 0, 153]]},
+		{"kind": "plateau", "seed": 2, "style": JP, "closed": true, "level": b + 2.0,
+			"points": [[50, 0, -80], [148, 0, -80], [148, 0, 24], [50, 0, 24]]},
+		{"kind": "plateau", "seed": 3, "style": JP, "closed": true, "level": b + 5.0,
+			"points": [[-86, 0, -148], [86, 0, -148], [86, 0, -20], [-86, 0, -20]]},
+		{"kind": "plateau", "seed": 4, "style": JP, "closed": true, "level": b + 10.0,
+			"points": [[-62, 0, -148], [62, 0, -148], [62, 0, -82], [-62, 0, -82]]},
+		# Enceinte : mur enduit à petit toit (pas un rempart), portes où passent les rues.
+		{"kind": "wall", "seed": 5, "style": JP, "closed": true, "height": 4.5,
+			"points": [[-150, 0, -150], [150, 0, -150], [150, 0, 150], [-150, 0, 150]]},
+		# --- Rues --------------------------------------------------------------------
+		{"kind": "path", "seed": 10, "style": JP, "width": 10.0, "points": [[0, 0, 172], [0, 0, 120], [0, 0, 70], [0, 0, 26]]},
+		{"kind": "path", "seed": 11, "style": JP, "width": 38.0, "points": [[-44, 0, 5], [0, 0, 5], [44, 0, 5]]},
+		{"kind": "path", "seed": 12, "style": JP, "width": 12.0, "points": [[-146, 0, 32], [-60, 0, 32], [0, 0, 32], [60, 0, 32], [146, 0, 32]]},
+		{"kind": "path", "seed": 13, "style": JP, "width": 14.0, "points": [[0, 0, -14], [0, 0, -50], [0, 0, -98]]},
+		# Quartier populaire (sud-ouest).
+		{"kind": "path", "seed": 14, "style": JP, "width": 5.0, "points": [[-146, 0, 62], [-80, 0, 62], [-12, 0, 62]]},
+		{"kind": "path", "seed": 15, "style": JP, "width": 5.0, "points": [[-146, 0, 104], [-80, 0, 104], [-12, 0, 104]]},
+		{"kind": "path", "seed": 16, "style": JP, "width": 5.0, "points": [[-78, 0, 38], [-78, 0, 100], [-78, 0, 146]]},
+		# Quartier marchand (sud-est) : rue, place du marché.
+		{"kind": "path", "seed": 17, "style": JP, "width": 5.0, "points": [[12, 0, 62], [80, 0, 62], [146, 0, 62]]},
+		{"kind": "path", "seed": 18, "style": JP, "width": 5.0, "points": [[32, 0, 38], [32, 0, 100], [32, 0, 146]]},
+		{"kind": "path", "seed": 19, "style": JP, "width": 36.0, "points": [[50, 0, 97], [80, 0, 97], [110, 0, 97]]},
+		{"kind": "path", "seed": 20, "style": JP, "width": 5.0, "points": [[12, 0, 136], [80, 0, 136], [146, 0, 136]]},
+		# Villas (est) : rue de la terrasse.
+		{"kind": "path", "seed": 21, "style": JP, "width": 5.0, "points": [[44, 0, -26], [96, 0, -26], [146, 0, -26]]},
+		# Allée du temple (ouest), bordée de torii.
+		{"kind": "path", "seed": 22, "style": JP, "width": 3.5, "points": [[-44, 0, 5], [-62, 0, -18], [-80, 0, -40], [-96, 0, -50]]},
+	]
+	# Torii le long de l'allée du temple.
+	var ta := Vector2(-44, 5)
+	var tb := Vector2(-80, -40)
+	var td := (tb - ta).normalized()
+	var tp := Vector2(-td.y, td.x)
+	for i in 4:
+		var c := ta.lerp(tb, 0.2 + 0.2 * i)
+		var p0 := c + tp * 2.7
+		var p1 := c - tp * 2.7
+		d.append({"kind": "torii", "seed": 30 + i, "style": JP, "points": [[p0.x, 0, p0.y], [p1.x, 0, p1.y]]})
+	# --- Palais (nord) ------------------------------------------------------------
+	d.append(_h(40, -26, -132, 26, -104, 2, 1, 2))
+	d.append(_h(41, -54, -128, -36, -102, 2, 1, 1))
+	d.append(_h(42, 36, -128, 54, -102, 2, 1, 3))
+	d.append(_h(43, -46, -44, -24, -30, 2, 1, 1))
+	d.append(_h(44, 24, -44, 46, -30, 2, 1, 3))
+	d.append(_h(45, -46, -70, -24, -56, 2, 1, 1))
+	d.append(_h(46, 24, -70, 46, -56, 2, 1, 3))
+	d.append({"kind": "pond", "seed": 47, "style": JP, "closed": true, "pond_kind": 0,
+		"points": [[-56, 0, -96], [-34, 0, -98], [-30, 0, -88], [-52, 0, -86]]})
+	d.append(_grove(48, 34, -98, 58, -88, 5, 0.6))
+	d.append(_grove(49, -82, -146, -66, -24, 5, 0.65))
+	d.append(_grove(50, 66, -146, 82, -84, 5, 0.65))
+	d.append({"kind": "statue", "seed": 51, "style": JP, "height": 12.0, "points": [[-22, 0, -11], [-22, 0, 5]]})
+	d.append({"kind": "statue", "seed": 52, "style": JP, "height": 12.0, "points": [[22, 0, -11], [22, 0, 5]]})
+	# --- Grande place : pavillons de garde à l'est, massifs ------------------------
+	d.append(_h(55, 48, -10, 60, 2, 2, 1, 3))
+	d.append(_h(56, 48, 8, 60, 20, 2, 1, 3))
+	d.append({"kind": "plants", "seed": 57, "style": JP, "points": [[-40, 0, -17], [-10, 0, -17]]})
+	d.append({"kind": "plants", "seed": 58, "style": JP, "points": [[10, 0, -17], [40, 0, -17]]})
+	# --- Temple et jardin d'eau (ouest) -----------------------------------------------
+	d.append(_h(60, -120, -74, -82, -54, 2, 1, 2))
+	d.append(_h(61, -74, -72, -66, -64, 3, 4, 2))
+	d.append({"kind": "pond", "seed": 62, "style": JP, "closed": true, "pond_kind": 0,
+		"points": [[-128, 0, -40], [-104, 0, -46], [-82, 0, -30], [-70, 0, -6], [-86, 0, 12], [-112, 0, 8], [-130, 0, -12]]})
+	d.append(_grove(63, -146, -146, -96, -82, 1, 0.8))
+	d.append(_grove(64, -146, 4, -120, 26, 4, 0.7))
+	d.append(_grove(65, -64, -80, -50, -60, 3, 0.65))
+	d.append({"kind": "plants", "seed": 66, "style": JP, "points": [[-118, 0, -50], [-90, 0, -50]]})
+	# --- Villas et onsen (est, terrasse +2 m) -------------------------------------------
+	d.append(_h(70, 56, -70, 80, -48, 2, 1, 2))
+	d.append(_h(71, 56, -16, 80, 6, 2, 1, 0))
+	d.append(_h(72, 96, -18, 118, 4, 1, 1, 0))
+	d.append(_h(73, 126, -16, 144, 2, 2, 1, 0))
+	d.append(_h(74, 88, -40, 96, -33, 1, 2, 2))
+	d.append({"kind": "pond", "seed": 75, "style": JP, "closed": true, "pond_kind": 1,
+		"points": [[98, 0, -62], [128, 0, -66], [134, 0, -40], [104, 0, -34]]})
+	d.append(_grove(76, 84, -78, 146, -70, 3, 0.65))
+	d.append(_grove(77, 84, 8, 146, 20, 3, 0.6))
+	d.append({"kind": "wall", "seed": 78, "style": JP, "closed": false, "height": 2.4,
+		"points": [[52, 0, -44], [84, 0, -44], [84, 0, -74]]})
+	d.append({"kind": "plants", "seed": 79, "style": JP, "points": [[60, 0, 12], [80, 0, 12]]})
+	# --- Avenue : cerisiers sur les bas-côtés -------------------------------------------
+	for e: float in [-1.0, 1.0]:
+		for zz in [[40.0, 58.0], [68.0, 98.0], [110.0, 146.0]]:
+			d.append(_grove(80 + int(e > 0.0) * 10 + int(zz[0]), minf(e * 6.0, e * 11.0), zz[0], maxf(e * 6.0, e * 11.0), zz[1], 4, 0.5, 1.4))
+	# --- Quartier populaire (sud-ouest) : bandes serrées de maisons ---------------------
+	_street_row(d, 101, -144, -16, 44, 58.5, 2, 9.0, 15.0, 1.0, 0.3, 0.0, [-78.0])
+	_street_row(d, 102, -144, -16, 65.5, 78, 0, 9.0, 15.0, 1.0, 0.3, 0.0, [-78.0])
+	_street_row(d, 103, -144, -16, 88, 100.5, 2, 9.0, 15.0, 1.0, 0.3, 0.0, [-78.0])
+	_street_row(d, 104, -144, -16, 107.5, 120, 0, 9.0, 15.0, 1.0, 0.3, 0.0, [-78.0])
+	d.append({"kind": "farm", "seed": 105, "style": JP, "closed": true, "farm_kind": 0,
+		"points": [[-144, 0, 126], [-90, 0, 126], [-90, 0, 146], [-144, 0, 146]]})
+	d.append({"kind": "farm", "seed": 106, "style": JP, "closed": true, "farm_kind": 0,
+		"points": [[-66, 0, 126], [-18, 0, 126], [-18, 0, 146], [-66, 0, 146]]})
+	# --- Quartier marchand (sud-est) ------------------------------------------------------
+	_street_row(d, 111, 36, 144, 44, 58.5, 2, 12.0, 17.0, 2.5, 0.6, 0.25, [])
+	_street_row(d, 112, 36, 144, 120, 132.5, 2, 12.0, 17.0, 2.5, 0.6, 0.25, [])
+	# Échoppes autour de la place du marché (petites, portes vers la place).
+	for i in 7:
+		var x := 52.0 + i * 8.4
+		d.append(_h(120 + i, x, 69, x + 5.5, 75, 1, 2, 2))
+		d.append(_h(130 + i, x, 119.5, x + 5.5, 124.5, 1, 2, 0))
+	for k in 4:
+		var z := 68.0 + k * 15.0
+		d.append(_h(140 + k, 116, z, 130, z + 12, 2 if k % 2 == 0 else 3, 1, 3))
+		d.append(_h(145 + k, 36, z, 46, z + 12, 2, 0, 1))
+	d.append({"kind": "plants", "seed": 150, "style": JP, "points": [[134, 0, 72], [134, 0, 126]]})
+	# --- Hors les murs (sud) : rizières, thé, hameau paysan ------------------------------
+	d.append({"kind": "farm", "seed": 160, "style": JP, "closed": true, "farm_kind": 1,
+		"points": [[16, 0, 162], [70, 0, 160], [72, 0, 196], [18, 0, 198]]})
+	d.append({"kind": "farm", "seed": 161, "style": JP, "closed": true, "farm_kind": 2,
+		"points": [[-40, 0, 162], [-14, 0, 162], [-14, 0, 190], [-40, 0, 190]]})
+	d.append({"kind": "path", "seed": 162, "style": JP, "points": [[-98, 0, 196], [-80, 0, 186], [-60, 0, 178], [-30, 0, 172], [0, 0, 172]]})
+	d.append(_h(163, -96, 176, -90, 181, 1, 2, 0, FARM))
+	d.append(_h(164, -82, 192, -76, 197, 1, 2, 0, FARM))
+	d.append(_h(165, -70, 168, -65, 172, 1, 3, 2, FARM))
+	d.append(_h(166, -58, 186, -52, 191, 1, 2, 0, FARM))
+	d.append({"kind": "farm", "seed": 167, "style": JP, "closed": true, "farm_kind": 0,
+		"points": [[-90, 0, 200], [-74, 0, 200], [-74, 0, 212], [-90, 0, 212]]})
+	# --- Forêts autour --------------------------------------------------------------------
+	d.append(_grove(170, 158, -150, 200, 120, 1, 1.0))
+	d.append(_grove(171, -200, -150, -158, 120, 0, 1.0))
+	d.append(_grove(172, -150, -200, 150, -158, 5, 1.0))
+	return d
+
+
 func _quick_records() -> Array:
 	return [
 		{"kind": "path", "seed": 7, "style": JP, "width": 6.0, "points": [[0, 0, 70], [0, 0, 50], [0, 0, 30], [0, 0, 10], [0, 0, -6]]},

@@ -130,8 +130,45 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 
 	timings["merlons"] = Time.get_ticks_usec() - _t; _t = Time.get_ticks_usec()
 	# --- Piliers ---
+	# Rempart monumental (haut mur de pierre) : tours carrées crénelées aux angles et
+	# aux bouts, porterie à deux tours au-dessus de chaque portail.
+	var fortress := is_fortress(layout, ws)
 	for pi in layout.pillars.size():
-		_add_pillar(mb, col, layout, layout.pillars[pi], pi, ws, with_collision)
+		var pl: Dictionary = layout.pillars[pi]
+		if fortress and not pl.get("gate", false):
+			_tower(mb, col, layout, pl.pos, pl.dir, pi, ws, with_collision)
+		elif not fortress:
+			_add_pillar(mb, col, layout, pl, pi, ws, with_collision)
+	if fortress:
+		for ci in layout.corners.size():
+			var co: Dictionary = layout.corners[ci]
+			if not co.get("pillar", false) and float(co.angle_deg) >= TOWER_MIN_TURN:
+				_tower(mb, col, layout, co.pos, co.get("dir", Vector3.FORWARD), 500 + ci, ws, with_collision)
+		for gi in layout.gates.size():
+			_gatehouse(mb, col, layout, layout.gates[gi], gi, ws, with_collision)
+		# Tours de flanquement le long des grands pans, loin des portes et des angles.
+		var taken: Array = []
+		for pl: Dictionary in layout.pillars:
+			taken.append(float(pl.s))
+		for co: Dictionary in layout.corners:
+			if float(co.angle_deg) >= TOWER_MIN_TURN:
+				taken.append(float(co.s))
+		for g: Dictionary in layout.gates:
+			taken.append((float(g.s0) + float(g.s1)) * 0.5)
+		for run: BastideWallLayout.Run in layout.runs:
+			var n := floori(run.length() / TOWER_SPACING)
+			for i in n:
+				var sv := run.s0 + run.length() * (i + 0.5) / n
+				var near := false
+				for t: float in taken:
+					if absf(t - sv) < TOWER_SPACING * 0.45:
+						near = true
+				if near:
+					continue
+				taken.append(sv)
+				var p0 := layout.lateral_point(run, maxf(sv - 0.5, run.s0), 0.0, 0.0)
+				var p1 := layout.lateral_point(run, minf(sv + 0.5, run.s1), 0.0, 0.0)
+				_tower(mb, col, layout, layout.lateral_point(run, sv, 0.0, 0.0), p1 - p0, 700 + run.index * 50 + i, ws, with_collision)
 
 	timings["pillars"] = Time.get_ticks_usec() - _t; _t = Time.get_ticks_usec()
 	# --- Petit toit de tuiles ---
@@ -146,7 +183,7 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 			BastideWallStyle.GateKind.ROOFED:
 				_roofed_gate(mb, col, layout, g, gi, ws, with_collision)
 			BastideWallStyle.GateKind.ARCH:
-				if g.arch:
+				if g.arch and not fortress:
 					_arch_gate(mb, col, layout, g, gi, ws, with_collision)
 	timings["gates"] = Time.get_ticks_usec() - _t; _t = Time.get_ticks_usec()
 	result.mesh = mb.commit({
@@ -615,3 +652,170 @@ static func _arch_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout: 
 		mb.add_block(ROLE_BODY, pts, ws.stone_bevel * 0.8, 0.02, c, mortar.lerp(c, 0.35))
 		if with_collision:
 			col.add_box(pts)
+
+
+# --- Rempart monumental ------------------------------------------------------------
+
+## Au-delà de cette hauteur, un mur de pierre devient un rempart (tours, porterie).
+const FORTRESS_HEIGHT := 6.0
+## Angle minimal (degrés) d'un coude pour y dresser une tour.
+const TOWER_MIN_TURN := 18.0
+## Écart entre deux tours de flanquement le long d'un pan droit (m).
+const TOWER_SPACING := 34.0
+
+
+static func is_fortress(layout: BastideWallLayout, ws: BastideWallStyle) -> bool:
+	return layout.height >= FORTRESS_HEIGHT and ws.effective_gate_kind() != BastideWallStyle.GateKind.ROOFED
+
+
+## Demi-côté et hauteur d'une tour pour un mur de hauteur h.
+static func tower_size(h: float) -> Vector2:
+	return Vector2(clampf(h * 0.27, 1.8, 4.0), h + clampf(h * 0.32, 2.4, 5.0))
+
+
+## Tour carrée en assises de pierre : léger fruit, cordon, mâchicoulis en
+## encorbellement et créneaux tout autour, quelques archères.
+static func _tower(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout, base: Vector3,
+		fwd: Vector3, key: int, ws: BastideWallStyle, with_collision: bool, top_override := -1.0) -> void:
+	fwd = Vector3(fwd.x, 0, fwd.z).normalized() if Vector2(fwd.x, fwd.z).length() > 0.01 else Vector3.FORWARD
+	var right := BastidePolyline.right_of(fwd)
+	var sz := tower_size(layout.height)
+	var half := sz.x * (1.0 + BastideRng.signed_at(layout.seed, "tour_w", key) * 0.05)
+	var top := (top_override if top_override > 0.0 else sz.y) + BastideRng.signed_at(layout.seed, "tour_h", key) * 0.4
+	var mortar := ws.mortar_color
+	var box := func(h0: float, h1: float, y0: float, y1: float, sh := Vector3.ZERO) -> Array:
+		var o := base + sh
+		return [
+			o + (-fwd - right) * h0 + Vector3(0, y0, 0), o + (fwd - right) * h0 + Vector3(0, y0, 0),
+			o + (fwd + right) * h0 + Vector3(0, y0, 0), o + (-fwd + right) * h0 + Vector3(0, y0, 0),
+			o + (-fwd - right) * h1 + Vector3(0, y1, 0), o + (fwd - right) * h1 + Vector3(0, y1, 0),
+			o + (fwd + right) * h1 + Vector3(0, y1, 0), o + (-fwd + right) * h1 + Vector3(0, y1, 0),
+		]
+	# Fût : assises hautes, fruit de 4 % (le pied est plus large que le haut).
+	var body_top := top - 1.5
+	var y := layout.footing
+	var row := 0
+	var course := ws.course_height * 1.6
+	while y < body_top - 0.05:
+		var k := BastideRng.combine(key, row)
+		var y1 := minf(y + course * BastideRng.randf_range_at(layout.seed, "tour_course", k, 0.85, 1.15), body_top)
+		if body_top - y1 < 0.15:
+			y1 = body_top
+		var h0 := half * (1.0 + 0.04 * (1.0 - y / body_top))
+		var h1 := half * (1.0 + 0.04 * (1.0 - y1 / body_top))
+		var sh := (fwd * BastideRng.signed_at(layout.seed, "tour_x", k) + right * BastideRng.signed_at(layout.seed, "tour_z", k)) * 0.015
+		var c := _stone_color(ws, BastideRng.signed_at(layout.seed, "tour_tint", k), BastideRng.randf_at(layout.seed, "tour_alt", k) * 0.6, false)
+		mb.add_block(ROLE_BODY, box.call(h0, h1, y, y1, sh), ws.stone_bevel, 0.02, c, mortar.lerp(c, 0.35))
+		y = y1
+		row += 1
+	# Archères : fentes sombres sur les quatre faces, aux deux tiers.
+	var slit := Color(0.07, 0.065, 0.06)
+	for yy: float in [body_top * 0.45, body_top * 0.75]:
+		for face in 4:
+			var n: Vector3 = [fwd, right, -fwd, -right][face]
+			var t := n.cross(Vector3.UP)
+			var o := base + n * (half * 1.02 + 0.01)
+			mb.add_quad(ROLE_BODY, o - t * 0.12 + Vector3(0, yy - 0.7, 0), o + t * 0.12 + Vector3(0, yy - 0.7, 0),
+					o + t * 0.12 + Vector3(0, yy + 0.7, 0), o - t * 0.12 + Vector3(0, yy + 0.7, 0), n, slit, slit, slit, slit)
+	# Encorbellement (mâchicoulis) : dalle débordante sur consoles.
+	var cap := ws.quoin_color.lightened(0.03)
+	var over := half + 0.45
+	mb.add_block(ROLE_BODY, box.call(half + 0.05, over, body_top, body_top + 0.55), 0.04, 0.01, cap.darkened(0.08), mortar.lerp(cap, 0.4))
+	mb.add_block(ROLE_BODY, box.call(over, over, body_top + 0.55, body_top + 0.85), 0.03, 0.008, cap, mortar.lerp(cap, 0.45), true)
+	# Parapet crénelé au-dessus.
+	var py := body_top + 0.85
+	var side := over * 2.0
+	var n_m := maxi(2, int(side / 1.1))
+	var step := side / n_m
+	for face in 4:
+		var n: Vector3 = [fwd, right, -fwd, -right][face]
+		var t := n.cross(Vector3.UP)
+		for i in n_m:
+			if i % 2 == 1:
+				continue
+			var u0 := -over + i * step + 0.04
+			var u1 := u0 + step - 0.08
+			var hgt := 0.9 + BastideRng.signed_at(layout.seed, "tour_merlon", key * 64 + face * 16 + i) * 0.06
+			var k := []
+			for yy in [py, py + hgt]:
+				for q in [[u0, over - 0.38], [u1, over - 0.38], [u1, over], [u0, over]]:
+					k.append(base + t * float(q[0]) + n * float(q[1]) + Vector3(0, yy, 0))
+			var c := _stone_color(ws, BastideRng.signed_at(layout.seed, "tour_mt", key * 64 + face * 16 + i), 0.3, false)
+			mb.add_block(ROLE_BODY, k, 0.04, 0.015, c, mortar.lerp(c, 0.3))
+		# Parapet bas continu entre les merlons.
+		var k2 := []
+		for yy in [py, py + 0.45]:
+			for q in [[-over, over - 0.38], [over, over - 0.38], [over, over], [-over, over]]:
+				k2.append(base + t * float(q[0]) + n * float(q[1]) + Vector3(0, yy, 0))
+		mb.add_block(ROLE_BODY, k2, 0.03, 0.01, cap.darkened(0.04), mortar.lerp(cap, 0.4))
+	if with_collision:
+		_box_faces(col, box.call(half, half, layout.footing, py + 0.45))
+
+
+## Porterie : deux tours de part et d'autre du passage, reliées par un corps de garde
+## au-dessus de la voûte (arc de pierre), crénelé.
+static func _gatehouse(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout, g: Dictionary,
+		gi: int, ws: BastideWallStyle, with_collision: bool) -> void:
+	var w: float = g.width
+	var sz := tower_size(layout.height)
+	var half_t := sz.x * 1.05
+	var top := sz.y + 1.2
+	var mortar := ws.mortar_color
+	for e: float in [-1.0, 1.0]:
+		var u := e * (w * 0.5 + half_t)
+		_tower(mb, col, layout, _gate_point(g, u, 0.0, 0.0), g.dir, 900 + gi * 2 + int(e > 0.0), ws, with_collision, top)
+	# Voûte en plein cintre au travers du rempart (épaisseur des tours).
+	var radius := w * 0.5
+	var spring := clampf(layout.height * 0.42, 2.8, layout.height - radius - 1.0)
+	spring = maxf(spring, 2.6)
+	var depth := half_t
+	var ring := 0.55
+	var count := maxi(7, roundi(PI * (radius + ring * 0.5) / 0.5))
+	if count % 2 == 0:
+		count += 1
+	for i in count:
+		var f0 := PI - PI * i / count
+		var f1 := PI - PI * (i + 1) / count
+		var key_stone := i == count / 2
+		var r1 := radius + ring + (0.14 if key_stone else 0.0)
+		var pts: Array = []
+		for v in [-depth - 0.06, depth + 0.06]:
+			for q in [[f0 - 0.004, radius], [f1 + 0.004, radius], [f1 + 0.004, r1], [f0 - 0.004, r1]]:
+				pts.append(_gate_point(g, cos(float(q[0])) * float(q[1]), v, spring + sin(float(q[0])) * float(q[1])))
+		var c := ws.quoin_color.darkened(0.02 + BastideRng.randf_at(layout.seed, "porte_vous", gi * 64 + i) * 0.08)
+		mb.add_block(ROLE_BODY, [pts[0], pts[1], pts[5], pts[4], pts[3], pts[2], pts[6], pts[7]], 0.03, 0.01, c, mortar)
+	# Maçonnerie au-dessus de la voûte jusqu'au chemin de ronde (tympan plein),
+	# découpée en tranches qui suivent l'arc.
+	var body_top := layout.height + 1.4
+	var slices := 12
+	for i in slices:
+		var u0 := -radius - ring + (2.0 * (radius + ring)) * i / slices
+		var u1 := -radius - ring + (2.0 * (radius + ring)) * (i + 1) / slices
+		var um := (u0 + u1) * 0.5
+		var ya := spring + sqrt(maxf((radius + ring) * (radius + ring) - um * um, 0.0)) - 0.12
+		var c := _stone_color(ws, BastideRng.signed_at(layout.seed, "porte_tymp", gi * 64 + i), 0.4, false)
+		mb.add_block(ROLE_BODY, _gate_box(g, u0, u1, -depth, depth, ya, body_top), 0.03, 0.012, c, mortar.lerp(c, 0.35))
+	# Jambages entre la voûte et les tours (sous la naissance de l'arc).
+	for e: float in [-1.0, 1.0]:
+		var ua := e * radius
+		var ub := e * (radius + ring + 0.02)
+		var c := ws.quoin_color.darkened(0.05)
+		mb.add_block(ROLE_BODY, _gate_box(g, minf(ua, ub), maxf(ua, ub), -depth, depth, layout.footing, spring), 0.03, 0.01, c, mortar)
+		if with_collision:
+			_box_faces(col, _gate_box(g, minf(ua, ub), maxf(ua, ub), -depth, depth, layout.footing, spring))
+	# Corps de garde crénelé posé sur la voûte, entre les deux tours.
+	var span := w * 0.5 + 0.1
+	mb.add_block(ROLE_BODY, _gate_box(g, -span, span, -depth - 0.35, depth + 0.35, body_top, body_top + 0.5), 0.04, 0.01,
+			ws.quoin_color.darkened(0.06), mortar)
+	var n_m := maxi(3, int(2.0 * span / 1.1))
+	var step := 2.0 * span / n_m
+	for e: float in [-1.0, 1.0]:
+		for i in n_m:
+			if i % 2 == 1:
+				continue
+			var u0 := -span + i * step + 0.04
+			var c := _stone_color(ws, BastideRng.signed_at(layout.seed, "porte_m", gi * 64 + i * 2 + int(e > 0.0)), 0.3, false)
+			mb.add_block(ROLE_BODY, _gate_box(g, u0, u0 + step - 0.08, e * (depth + 0.35) - 0.19, e * (depth + 0.35) + 0.19,
+					body_top + 0.5, body_top + 1.4), 0.04, 0.015, c, mortar.lerp(c, 0.3))
+	if with_collision:
+		_box_faces(col, _gate_box(g, -radius - ring, radius + ring, -depth, depth, spring + radius, body_top + 0.5))

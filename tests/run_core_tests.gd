@@ -57,6 +57,7 @@ func _init() -> void:
 	# Étape 6 : portails dans les murets, terrasses et engawa.
 	_test_wall_gate_japanese()
 	_test_wall_gate_medieval()
+	_test_fortress_wall()
 	_test_wall_gate_cases()
 	_test_terrace_rect()
 	_test_terrace_engawa_snap()
@@ -1000,6 +1001,25 @@ func _test_wall_gate_medieval() -> void:
 		if not plain.is_empty():
 			check(tops.min() > float(plain[0].top), "les piliers du portail sont plus hauts que ceux du mur")
 	check(_mesh_ok(res[1]), "le portail médiéval se dessine (%d triangles)" % (res[1] as BastideBuildResult).stats.get("triangles", 0))
+
+
+func _test_fortress_wall() -> void:
+	print("Capitale : un rempart haut a ses tours et sa porterie")
+	var st: BastideStyle = load(MEDIEVAL_PATH)
+	var ctx := _crossing_ctx([Vector3(0, 0, -8), Vector3(0, 0, 8)])
+	var pts := PackedVector3Array([Vector3(-20, 0, -8), Vector3(-20, 0, 0), Vector3(20, 0, 0), Vector3(20, 0, -8)])
+	var low := BastideWallSpec.from_points(pts, false, 4, 3.0)
+	low.context = ctx
+	var high := BastideWallSpec.from_points(pts, false, 4, 11.0)
+	high.context = ctx
+	var ll := BastideWallGenerator.generate(low, st)
+	var hl := BastideWallGenerator.generate(high, st)
+	check(not BastideWallMesher.is_fortress(ll, st.get_wall_style()) and BastideWallMesher.is_fortress(hl, st.get_wall_style()), "seul le mur haut devient un rempart")
+	check(not BastideWallMesher.is_fortress(hl, (load(JAPANESE_PATH) as BastideStyle).get_wall_style()), "un muret japonais garde son portail couvert")
+	var r := BastideWallMesher.build(hl, st)
+	check(_mesh_ok(r) and hl.gates.size() == 1, "le rempart et sa porterie se dessinent (%d triangles)" % r.stats.get("triangles", 0))
+	var top := r.mesh.get_aabb().end.y
+	check(top > 11.0 + 2.0, "tours plus hautes que le chemin de ronde (%.1f m)" % top)
 
 
 func _test_wall_gate_cases() -> void:

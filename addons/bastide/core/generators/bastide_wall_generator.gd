@@ -167,7 +167,7 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 		if k == EndKind.PILLAR:
 			layout.pillars.append({"pos": pts[i], "dir": d, "width": pillar_w, "s": cum[i], "top": 0.0})
 		if turns[i] > 0.0:
-			layout.corners.append({"pos": pts[i], "s": cum[i], "angle_deg": rad_to_deg(turns[i]), "pillar": k == EndKind.PILLAR})
+			layout.corners.append({"pos": pts[i], "s": cum[i], "angle_deg": rad_to_deg(turns[i]), "pillar": k == EndKind.PILLAR, "dir": d})
 
 	# --- Tronçons ----------------------------------------------------------
 	for bi in breaks.size() - 1:

@@ -3,16 +3,22 @@ extends SceneTree
 ## escaliers monumentaux, rempart de 11 m, palais, tours, statues géantes) et, dans
 ## la plaine devant, un petit HAMEAU paysan (quatre maisons, rizière).
 ##   godot --path . -s tools/capitale_shots.gd -- <dossier_sortie> [heure]
+## Pour s'y promener : godot --path . -s tools/capitale_shots.gd -- explore
 
 const JP := "res://addons/bastide/styles/presets/japanese_wood.tres"
 const MED := "res://addons/bastide/styles/presets/medieval_stone.tres"
 
 var out_dir := "/tmp/shots"
 var hour := 17.6
+## « explore » : construit la scène puis rend la main (caméra, promenade, outils).
+var explore := false
 
 
 func _init() -> void:
 	var args := OS.get_cmdline_user_args()
+	if args.size() > 0 and args[0] == "explore":
+		explore = true
+		args = args.slice(1)
 	if args.size() > 0:
 		out_dir = args[0]
 	if args.size() > 1:
@@ -167,6 +173,12 @@ func _run() -> void:
 				aabb = b if first else aabb.merge(b)
 				first = false
 		print(id, " ", r.get("kind"), " noeud=", n != null, " stats=", n.last_stats if n else {}, " aabb=", aabb)
+	if explore:
+		cam.set_process(true)
+		cam.look_at_from_position(Vector3(40, g + 45, 130), Vector3(0, g + 12, -20))
+		(scene.get_node("Interface") as CanvasLayer).visible = true
+		day.running = true
+		return
 	if DisplayServer.get_name() == "headless":
 		quit()
 		return
@@ -177,6 +189,8 @@ func _run() -> void:
 		[Vector3(24, g + 10, 38), Vector3(0, g + 9, 4), 60.0, "capitale_escaliers"],
 		[Vector3(16, g + 31, -36), Vector3(0, g + 36, -70), 60.0, "capitale_sommet"],
 		[Vector3(-22, g + 4, 126), Vector3(-24, g + 3, 100), 60.0, "hameau"],
+		# La porterie et les tours d'angle du rempart, depuis l'avenue.
+		[Vector3(18, g + 5, 78), Vector3(0, g + 7, 44), 58.0, "porterie"],
 	]
 	if OS.get_environment("ONLY") != "":
 		views = views.filter(func(v3: Array) -> bool: return String(v3[3]) in OS.get_environment("ONLY").split(","))

@@ -1833,7 +1833,13 @@ func _test_interior_meshes() -> void:
 	check(res.mesh != null and res.mesh.get_surface_count() >= 3, "l'intérieur a son maillage (%d surfaces)" % (res.mesh.get_surface_count() if res.mesh else 0))
 	check(int(res.stats["triangles"]) < 12000, "intérieur léger (%d triangles)" % int(res.stats["triangles"]))
 	check(res.collision_faces.size() % 3 == 0 and res.collision_faces.size() > 30, "planchers et escaliers ont une collision")
-	check((res.anchors["lights"] as PackedVector3Array).size() == il.levels.size(), "une lumière douce par niveau")
+	var lamps: PackedVector3Array = res.anchors["lights"]
+	var hearths: PackedVector3Array = res.anchors.get("hearths", PackedVector3Array())
+	var lit_levels := {}
+	for p: Vector3 in lamps + hearths:
+		lit_levels[il.level_at(p.y - 0.2)] = true
+	check(lit_levels.size() == il.levels.size() and lamps.size() + hearths.size() <= il.levels.size() * 3 + 1,
+			"au moins une lumière par niveau, pas trop (%d lampes, %d foyer)" % [lamps.size(), hearths.size()])
 	var closed := BastideBuildingMesher.build(layout, st, true, false)
 	var open := BastideBuildingMesher.build(layout, st, true, true)
 	check(not closed.anchors.has("door_leaves"), "de loin : la maison habituelle, sans vantaux à part")

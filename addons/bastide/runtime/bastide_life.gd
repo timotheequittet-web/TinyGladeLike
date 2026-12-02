@@ -5,7 +5,8 @@ extends Node3D
 ##   japonaise) et part avec le vent ;
 ## - les lanternes de pierre des chemins sont allumées et vacillent doucement ;
 ## - quelques vols d'oiseaux tournent haut au-dessus du hameau ;
-## - des papillons volettent au ras de l'herbe autour de la caméra.
+## - des papillons volettent au ras de l'herbe autour de la caméra ;
+## - la nuit, des lucioles clignotent sur les étangs (BastideFireflies).
 ## Les points de fumée et de lumière viennent des générations (anchors "smoke" et
 ## "lights", déjà posés sur le relief) : tout suit les constructions du joueur.
 
@@ -42,6 +43,9 @@ extends Node3D
 @export var birds_per_flock := 6
 @export var bird_height := Vector2(18.0, 30.0)
 @export var bird_radius := 34.0
+@export_group("Lucioles")
+## Lucioles la nuit au-dessus des étangs et autour des maisons (BastideFireflies).
+@export var fireflies := true
 @export_group("Papillons")
 @export var butterflies := 14
 @export var butterfly_radius := 13.0
@@ -71,6 +75,11 @@ func _ready() -> void:
 		site.structure_removed.connect(_dirty.unbind(1))
 	_make_birds()
 	_make_butterflies()
+	if fireflies:
+		var ff := BastideFireflies.new()
+		ff.name = "Lucioles"
+		ff.site = site
+		add_child(ff)
 	if dressing:
 		dressing.lights_changed.connect(_dirty)
 

@@ -49,6 +49,8 @@ func _init() -> void:
 	_test_path_joins_path()
 	_test_fence_opens_for_path()
 	_test_torii_on_path()
+	_test_statue()
+	_test_monumental_stairs()
 	_test_plants_keep_clear()
 	_test_garden_determinism()
 	_test_garden_meshes()
@@ -835,6 +837,25 @@ func _test_torii_on_path() -> void:
 	check(absf(fit[0].distance_to(fit[1]) - 2.2) < 0.01, "jamais plus étroit que 2,2 m")
 	var r := BastideToriiMesher.build(pts[0], pts[1], 3, load(JAPANESE_PATH))
 	check(_mesh_ok(r) and not r.collision_faces.is_empty(), "le torii se génère, avec collisions")
+
+
+func _test_statue() -> void:
+	print("Capitale : statue sur socle (placeholder, sans modèle de kit)")
+	var r := BastideStatueMesher.build(Vector3.ZERO, Vector3.BACK, 12.0, 1, load(JAPANESE_PATH), "civilisation_absente")
+	check(_mesh_ok(r) and not r.collision_faces.is_empty(), "la statue se génère, avec collisions")
+	var top: Vector3 = r.anchors["top"]
+	check(r.mesh.get_aabb().end.y > top.y + 12.0 * 0.85 and r.mesh.get_aabb().end.y < top.y + 12.5, "la figure fait sa hauteur au-dessus du socle")
+	check(String(r.anchors["kit"]) == "" and BastideStatueMesher.kit_models("").is_empty(), "sans .glb : le gardien procédural")
+	var r2 := BastideStatueMesher.build(Vector3.ZERO, Vector3.BACK, 12.0, 1, load(JAPANESE_PATH))
+	check(r2.mesh.get_faces() == r.mesh.get_faces(), "même seed, même statue")
+
+
+func _test_monumental_stairs() -> void:
+	print("Capitale : escalier monumental (repos, parapets)")
+	check(is_equal_approx(BastidePlateauShape._offset(0, 0, 3.0), 0.0), "aucun recul avant la première marche")
+	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 3.0), 24 * BastidePlateauShape.RUN + 2 * BastidePlateauShape.LAND), "un repos toutes les 12 marches")
+	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 1.0), 24 * BastidePlateauShape.RUN), "escalier ordinaire : pas de repos")
+	check(BastidePlateauShape._margin(3.0) > BastidePlateauShape._margin(1.0), "parapets plus épais sur un grand escalier")
 
 
 func _test_plants_keep_clear() -> void:

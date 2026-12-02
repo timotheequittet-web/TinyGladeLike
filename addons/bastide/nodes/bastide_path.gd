@@ -13,7 +13,7 @@ extends BastideStructure
 ## En jeu : set_points().
 
 ## Largeur. 0 = celle du style (volet Garden).
-@export_range(0.0, 4.0, 0.05, "suffix:m") var width := 0.0:
+@export_range(0.0, 8.0, 0.05, "or_greater", "suffix:m") var width := 0.0:
 	set(value):
 		width = value
 		queue_rebuild()

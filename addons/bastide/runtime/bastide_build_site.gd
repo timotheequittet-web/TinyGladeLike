@@ -13,7 +13,8 @@ extends Node3D
 ##             "plants" (massif ; un seul point = un arbre) ou "terrace" (terrasse
 ##             de bois ; contre une maison, un engawa), "forest" (forêt) ou
 ##             "pond" (jardin d'eau : étang creusé dans le relief),
-##             "farm" (cultures : potager, rizière en terrasses, champ de thé)
+##             "farm" (cultures : potager, rizière en terrasses, champ de thé),
+##             "statue" (statue sur socle : [centre, regard], height, civ, variant)
 ##   points  : PackedVector3Array, en coordonnées du chantier (points de contrôle
 ##             du mur, angles de la maison). Chantier à l'origine = coordonnées monde.
 ##   closed  : bool (murs : enceinte fermée)
@@ -26,6 +27,8 @@ extends Node3D
 ##   entry   : int (terrasses, facultatif : côté des marches, -1 = automatique)
 ##   pond_kind : int (étangs : BastidePondBuilder.Kind, jardin / onsen / mare)
 ##   farm_kind : int (champs : BastideFarmBuilder.Kind, potager / rizière / thé)
+##   width   : float (chemins, facultatif : largeur ; large = escaliers monumentaux)
+##   civ     : String (statues : dossier kit/statues/<civ>/ des modèles .glb)
 ##   style   : chemin du .tres de style
 
 signal structure_added(id: int)
@@ -285,6 +288,9 @@ func make_node(rec: Dictionary) -> BastideStructure:
 		"plateau":
 			node = BastidePlateau.new()
 			node.name = "Palier"
+		"statue":
+			node = BastideStatue.new()
+			node.name = "Statue"
 		_:
 			node = BastideWall.new()
 			node.name = "Mur"
@@ -333,7 +339,23 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var closed := bool(rec.get("closed", false))
 		w.set_points(BastideStroke.wall_path(local, closed, st.get_wall_style().station_spacing), closed)
 	elif node is BastidePath:
-		(node as BastidePath).set_points(BastideStroke.wall_path(local, false, 0.4))
+		var pa := node as BastidePath
+		var pw := float(rec.get("width", 0.0))
+		if not is_equal_approx(pa.width, pw):
+			pa.width = pw
+		pa.set_points(BastideStroke.wall_path(local, false, 0.4))
+	elif node is BastideStatue:
+		var su := node as BastideStatue
+		var sh := float(rec.get("height", 9.0))
+		if not is_equal_approx(su.height, sh):
+			su.height = sh
+		var civ := String(rec.get("civ", ""))
+		if su.civilisation != civ:
+			su.civilisation = civ
+		var sv := int(rec.get("variant", 0))
+		if su.variant != sv:
+			su.variant = sv
+		su.set_points(local)
 	elif node is BastideFence:
 		var fe := node as BastideFence
 		var closed := bool(rec.get("closed", false))

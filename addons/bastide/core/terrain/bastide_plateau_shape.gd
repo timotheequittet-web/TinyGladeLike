@@ -20,6 +20,11 @@ const CAP := 0.24
 const MIN_DROP := 0.45
 ## Biais maximal d'un escalier par rapport au mur (degrés) : il suit le chemin.
 const STAIR_SKEW := 35.0
+## Escalier monumental (demi-largeur au moins MONUMENTAL, chemin large) : un repos
+## toutes les LAND_EVERY marches, parapets plus épais et plus hauts.
+const MONUMENTAL := 1.8
+const LAND_EVERY := 12
+const LAND := 1.6
 
 
 ## Contour adouci (les angles du tracé sont arrondis), sens direct.
@@ -99,7 +104,8 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	for s: Dictionary in stairs:
 		# Le mur s'ouvre sur toute la largeur de l'escalier et de ses limons ; les
 		# limons s'élargissent jusqu'aux bouts du mur, pour ne laisser aucun creux.
-		var reach := float(s["hw"]) + 0.42
+		var mg := _margin(float(s["hw"]))
+		var reach := float(s["hw"]) + mg
 		for i in n:
 			var a: Vector2 = poly[i] - s["x"]
 			var b: Vector2 = poly[(i + 1) % n] - s["x"]
@@ -107,7 +113,7 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 			var tb := b.dot(s["t"])
 			if absf(a.dot(s["n"])) > 2.0 and absf(b.dot(s["n"])) > 2.0:
 				continue
-			if minf(ta, tb) < float(s["hw"]) + 0.42 and maxf(ta, tb) > -float(s["hw"]) - 0.42:
+			if minf(ta, tb) < float(s["hw"]) + mg and maxf(ta, tb) > -float(s["hw"]) - mg:
 				gap[i] = 1
 				reach = maxf(reach, maxf(absf(ta), absf(tb)) + 0.1)
 		s["cheek"] = reach
@@ -237,7 +243,7 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 				var x2: Vector2 = x
 				var drop := 0.0
 				for it in 3:
-					var reach := THICK + 0.6 + count * RUN
+					var reach := THICK + 0.6 + _offset(count, count, hw)
 					var q := x2 + nn * reach
 					g = field.height(q.x, q.y)
 					drop = level - g
@@ -270,8 +276,8 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 	var low := g - 0.4
 	for k in range(1, count + 1):
 		var y := level - rise * k
-		var a := start + (k - 1) * RUN
-		var b := a + RUN + 0.04
+		var a := start + _offset(k - 1, count, hw)
+		var b := start + _offset(k, count, hw) + 0.04
 		var tread := Color(cap_col.darkened(0.04 + BastideRng.randf_at(seed, "marche", k) * 0.08), 1.0)
 		var kk: Array = []
 		for yy in [low, y]:
@@ -283,9 +289,10 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 		# Limons : murets de pierre de part et d'autre, en gradins.
 		for side in [-1.0, 1.0]:
 			var e0: Vector2 = x + t * side * hw
-			var e1: Vector2 = x + t * side * float(s.get("cheek", hw + 0.42))
+			var e1: Vector2 = x + t * side * float(s.get("cheek", hw + _margin(hw)))
 			var ck: Array = []
-			var cy := maxf(y + 0.5, level + CAP) if a < THICK else y + 0.5
+			var para := 0.5 if hw < MONUMENTAL else 1.0
+			var cy := maxf(y + para, level + CAP) if a < THICK else y + para
 			for yy in [low, cy]:
 				for q: Vector2 in [e0 + nn * a, e1 + nn * a, e1 + nn * b, e0 + nn * b]:
 					ck.append(L.call(q.x, yy, q.y))
@@ -293,7 +300,7 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 			if coll:
 				coll.add_box(ck)
 	# Palier dallé en haut des marches, jusqu'au chemin de ronde : pas de creux derrière.
-	var cw := float(s.get("cheek", hw + 0.42))
+	var cw := float(s.get("cheek", hw + _margin(hw)))
 	var lk: Array = []
 	for yy in [level - 0.6, level + 0.03]:
 		for q: Vector2 in [x - t * cw - nn * INNER, x + t * cw - nn * INNER, x + t * cw + nn * (start + 0.02), x - t * cw + nn * (start + 0.02)]:
@@ -302,7 +309,7 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 	if coll:
 		coll.add_box(lk)
 	# Deux lanternes de pierre au pied, une de chaque côté.
-	var foot_d := start + count * RUN + 0.55
+	var foot_d := start + _offset(count, count, hw) + 0.55
 	for side in [-1.0, 1.0]:
 		var c: Vector2 = x + nn * foot_d + t * side * (hw + 0.2)
 		var gy := g
@@ -358,3 +365,16 @@ static func _ivy(mb: BastideMeshBuilder, L: Callable, at: Vector2, out_n: Vector
 		var nrm := Vector3(out_n.x, 0.3, out_n.y).normalized()
 		mb.add_tri_2s(ROLE_LEAF, p0, p1, p2, nrm, col, col, col.darkened(0.1))
 		mb.add_tri_2s(ROLE_LEAF, p0, p2, p3, nrm, col, col.darkened(0.1), col)
+
+
+## Marge des limons de part et d'autre des marches (parapets épais si monumental).
+static func _margin(hw: float) -> float:
+	return 0.42 if hw < MONUMENTAL else 0.85
+
+
+## Distance horizontale parcourue après `k` marches (repos compris).
+static func _offset(k: int, count: int, hw: float) -> float:
+	var d := k * RUN
+	if hw >= MONUMENTAL:
+		d += floori(maxi(mini(k, count - 1), 0) / float(LAND_EVERY)) * LAND
+	return d

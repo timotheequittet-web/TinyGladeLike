@@ -1131,25 +1131,35 @@ static func castle_skirt(mb: BastideMeshBuilder, base: Vector3, au: Vector3, av:
 		var x0: float = faces[fi][3]
 		var d1: float = faces[fi][4]
 		var x1: float = faces[fi][5]
-		var oa := base + n * (d0 + ov) - t * (x0 + ov) + Vector3(0, e, 0)
-		var ob := base + n * (d0 + ov) + t * (x0 + ov) + Vector3(0, e, 0)
+		# Coins relevés (sori) : l'égout descend du coin vers le milieu de la face.
+		var sori := ov * 0.32
+		var oa := base + n * (d0 + ov) - t * (x0 + ov) + Vector3(0, e + sori, 0)
+		var ob := base + n * (d0 + ov) + t * (x0 + ov) + Vector3(0, e + sori, 0)
+		var om := base + n * (d0 + ov) + Vector3(0, e, 0)
 		var ia := base + n * d1 - t * x1 + Vector3(0, top, 0)
 		var ib := base + n * d1 + t * x1 + Vector3(0, top, 0)
+		var im := base + n * d1 + Vector3(0, top, 0)
 		var tc := tile.darkened(0.05 + BastideRng.randf_at(seed, "skirt", key * 4 + fi) * 0.05)
-		mb.add_quad(ROLE_ROOF, oa, ob, ib, ia, n + Vector3.UP, tc, tc, tc.lightened(0.05), tc.lightened(0.05))
-		var da := oa - Vector3(0, 0.12, 0)
-		var db := ob - Vector3(0, 0.12, 0)
-		mb.add_quad(ROLE_ROOF, da, db, ob, oa, n, tc.darkened(0.15), tc.darkened(0.15), tc, tc)
+		var tl := tc.lightened(0.05)
+		mb.add_quad(ROLE_ROOF, oa, om, im, ia, n + Vector3.UP, tc, tc, tl, tl)
+		mb.add_quad(ROLE_ROOF, om, ob, ib, im, n + Vector3.UP, tc, tc, tl, tl)
+		var dk := tc.darkened(0.15)
+		var down := Vector3(0, 0.14, 0)
+		mb.add_quad(ROLE_ROOF, oa - down, om - down, om, oa, n, dk, dk, tc, tc)
+		mb.add_quad(ROLE_ROOF, om - down, ob - down, ob, om, n, dk, dk, tc, tc)
 		var wa := base + n * d0 - t * x0 + Vector3(0, e - 0.12, 0)
 		var wb := base + n * d0 + t * x0 + Vector3(0, e - 0.12, 0)
-		mb.add_quad(ROLE_WOOD, db, da, wa, wb, Vector3.DOWN, under, under, under.darkened(0.2), under.darkened(0.2))
+		var wm := base + n * d0 + Vector3(0, e - 0.12, 0)
+		var ud := under.darkened(0.2)
+		mb.add_quad(ROLE_WOOD, om - down, oa - down, wa, wm, Vector3.DOWN, under, under, ud, ud)
+		mb.add_quad(ROLE_WOOD, ob - down, om - down, wm, wb, Vector3.DOWN, under, under, ud, ud)
 		# Côtes de tuiles dans le sens de la pente.
 		var ribs := maxi(4, floori(2.0 * x1 / 0.32))
 		var rc := tile.lightened(0.06)
 		for i in ribs:
 			var u := -x1 + 2.0 * x1 * (i + 0.5) / ribs
 			var top_p := base + n * d1 + t * u + Vector3(0, top + 0.02, 0)
-			var bot_p := base + n * (d0 + ov) + t * (u * (x0 + ov) / maxf(x1, 0.01)) + Vector3(0, e + 0.02, 0)
+			var bot_p := base + n * (d0 + ov) + t * (u * (x0 + ov) / maxf(x1, 0.01)) + Vector3(0, e + 0.02 + ov * 0.32 * absf(u) / maxf(x1, 0.01), 0)
 			var dir := (bot_p - top_p).normalized()
 			var side := dir.cross(Vector3.UP).normalized() * 0.06
 			var lift := (n + Vector3.UP).normalized() * 0.05
@@ -1227,17 +1237,34 @@ static func _castle_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout
 			wood.lightened(0.04), wood.darkened(0.2), true)
 	var o := _gate_point(g, 0.0, 0.0, 0.0)
 	var white := layout.plaster_color
-	_castle_box(mb, o, g.dir, g.right, span, dv, y0, top, 0.42, white, mortar)
+	# Bas en planches sombres, puis étage blanc en encorbellement sur des consoles.
+	var ym := lerpf(y0, top, 0.42)
+	var jet := 0.55
+	_castle_box(mb, o, g.dir, g.right, span, dv, y0, ym, 1.0, white, mortar)
+	var cons := wood.lightened(0.06)
+	var nc := maxi(4, floori(2.0 * (span - 0.4) / 1.0))
 	for e: float in [-1.0, 1.0]:
-		_castle_windows(mb, o, (g.right as Vector3) * e, dv + 0.02, span - 0.8, lerpf(y0, top, 0.7), 1.1, 0.6, 2.4)
+		for k in nc + 1:
+			var u := lerpf(-span + 0.4, span - 0.4, float(k) / nc)
+			var va := e * (dv - 0.05)
+			var vb := e * (dv + jet)
+			mb.add_block(ROLE_WOOD, _gate_box(g, u - 0.11, u + 0.11, minf(va, vb), maxf(va, vb), ym - 0.34, ym), 0.0, 0.0,
+				cons, cons.darkened(0.2), true)
+		# Sablière qui court sur les consoles.
+		var vs := e * (dv + jet - 0.12)
+		mb.add_block(ROLE_WOOD, _gate_box(g, -span - 0.2, span + 0.2, vs - 0.12, vs + 0.12, ym - 0.12, ym + 0.06), 0.0, 0.0,
+			wood, wood.darkened(0.2), true)
+	_castle_box(mb, o, g.dir, g.right, span + 0.25, dv + jet, ym, top, 0.0, white, mortar)
+	for e: float in [-1.0, 1.0]:
+		_castle_windows(mb, o, (g.right as Vector3) * e, dv + jet + 0.02, span - 0.8, lerpf(ym, top, 0.55), 1.1, 0.6, 2.4)
 	var tan_p := layout.cap_tan * 1.35
-	var ho := dv + 1.5
+	var ho := dv + jet + 1.4
 	var rise := ho * tan_p
 	var ridge := func(u: float) -> Vector3: return _gate_point(g, u, 0.0, top + rise)
 	var eave := func(u: float, sd: float) -> Vector3: return _gate_point(g, u, sd * ho, top)
-	_tiled_gable(mb, ridge, eave, -(span + 0.7), span + 0.7, ws, key, tan_p, g.right, true, true)
+	_tiled_gable(mb, ridge, eave, -(span + 0.95), span + 0.95, ws, key, tan_p, g.right, true, true)
 	# Sous-face (planches de l'avant-toit) : ferme le dessous du toit vu d'en bas.
-	mb.add_block(ROLE_WOOD, _gate_box(g, -(span + 0.68), span + 0.68, -ho + 0.05, ho - 0.05, top - 0.16, top - 0.04), 0.0, 0.0,
+	mb.add_block(ROLE_WOOD, _gate_box(g, -(span + 0.93), span + 0.93, -ho + 0.05, ho - 0.05, top - 0.16, top - 0.04), 0.0, 0.0,
 		ws.cap_wood_color, ws.cap_wood_color.darkened(0.25), true)
 	if with_collision:
 		col.add_box(_gate_box(g, -span, span, -dv, dv, y0 - 0.12, top + rise * 0.6))

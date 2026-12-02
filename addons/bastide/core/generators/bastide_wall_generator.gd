@@ -18,7 +18,7 @@ static func is_castle(height: float, ws: BastideWallStyle) -> bool:
 ## (demi-largeur au sommet des pierres, demi-largeur au pied, hauteur du haut des pierres).
 static func castle_profile(height: float, ws: BastideWallStyle) -> Vector3:
 	var half_top := clampf(height * 0.085, 0.8, 1.3)
-	return Vector3(half_top, half_top + height * 0.2, height - clampf(height * 0.16, 1.5, 2.0))
+	return Vector3(half_top, half_top + height * 0.26, height - clampf(height * 0.16, 1.5, 2.0))
 
 
 static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallLayout:

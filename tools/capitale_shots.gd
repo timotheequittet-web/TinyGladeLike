@@ -355,6 +355,23 @@ func _capital_records(g: float) -> Array:
 		var fl := 1 if i == 2 else 2
 		d.append(_house(330 + i * 2, a.x, 27.5, a.y, 34.0, fl, 0, 0))
 		d.append(_house(331 + i * 2, -a.y, 27.5, -a.x, 34.0, fl, 0, 0))
+	# Coins du faubourg : greniers (kura), petites maisons, bosquets d'érables, massifs.
+	for e: float in [-1.0, 1.0]:
+		var kx := func(a: float, b: float) -> Array: return [minf(a * e, b * e), maxf(a * e, b * e)]
+		var k1: Array = kx.call(74.0, 79.0)
+		d.append({"kind": "house", "seed": 350 + int(e > 0.0), "style": JP, "floors": 2, "shape": 3, "door": 2,
+			"points": [[k1[0], 0, 6.5], [k1[1], 0, 6.5], [k1[1], 0, 12.5], [k1[0], 0, 12.5]]})
+		var k2: Array = kx.call(66.0, 71.0)
+		d.append({"kind": "house", "seed": 352 + int(e > 0.0), "style": JP, "floors": 2, "shape": 3, "door": 0,
+			"points": [[k2[0], 0, 27.0], [k2[1], 0, 27.0], [k2[1], 0, 31.5], [k2[0], 0, 31.5]]})
+		var h1: Array = kx.call(64.0, 70.5)
+		d.append({"kind": "house", "seed": 354 + int(e > 0.0), "style": FARM, "floors": 1, "shape": 2, "door": 2,
+			"points": [[h1[0], 0, 14.0], [h1[1], 0, 14.0], [h1[1], 0, 20.0], [h1[0], 0, 20.0]]})
+		var f1: Array = kx.call(72.0, 81.0)
+		d.append({"kind": "forest", "seed": 356 + int(e > 0.0), "style": JP, "forest_kind": 3,
+			"points": [[f1[0], 0, 15.0], [f1[1], 0, 15.0], [f1[1], 0, 23.0], [f1[0], 0, 23.0]]})
+		d.append({"kind": "plants", "seed": 358 + int(e > 0.0), "style": JP, "points": [[e * 56.0, 0, 31.0], [e * 48.0, 0, 36.0]]})
+		d.append({"kind": "plants", "seed": 360 + int(e > 0.0), "style": JP, "points": [[e * 4.0, 0, 12.0], [e * 4.0, 0, 21.0]]})
 	# Bandes entre le rempart et le premier palier : potagers et jardins.
 	d.append({"kind": "farm", "seed": 340, "style": JP, "closed": true, "farm_kind": 0,
 		"points": [[-80, 0, -62], [-74, 0, -62], [-74, 0, -22], [-80, 0, -22]]})

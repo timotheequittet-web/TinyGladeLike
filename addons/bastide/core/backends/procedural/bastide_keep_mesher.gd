@@ -48,12 +48,19 @@ static func build(base: Vector3, facing: Vector3, storeys: int, seed: int, style
 			break
 		var au2 := au * 0.8
 		var av2 := av * 0.8
-		var ov := 1.3 - 0.08 * i
+		var ov := 1.9 - 0.1 * i
 		var st := BastideWallMesher.castle_skirt(mb, base, r, f, au, av, au2, av2, y1, ov, tan_p, ws, seed, 10 + i)
-		# Petit pignon décoratif sur la façade avant et arrière, un étage sur deux.
-		if i % 2 == 1:
-			for sd: float in [1.0, -1.0]:
-				_chidori(mb, base, f * sd, r, av + ov, av2, y1, st, minf(au2 * 0.55, 3.2), tan_p, ws, seed * 31 + i * 2 + int(sd > 0.0))
+		# Pignons décoratifs (chidori-hafu), disposés de façon asymétrique : un grand
+		# sur la façade au premier auvent, puis avant/arrière et côtés en alternance.
+		match i:
+			0:
+				_chidori(mb, base, f, r, av + ov, av2, y1, st, minf(au2 * 0.7, 4.2), tan_p, ws, seed * 31 + 1)
+			1, 3:
+				for sd: float in [1.0, -1.0]:
+					_chidori(mb, base, f * sd, r, av + ov, av2, y1, st, minf(au2 * 0.5, 3.0), tan_p, ws, seed * 31 + i * 2 + int(sd > 0.0))
+			2:
+				for sd: float in [1.0, -1.0]:
+					_chidori(mb, base, r * sd, f, au + ov, au2, y1, st, minf(av2 * 0.55, 3.0), tan_p, ws, seed * 37 + i * 2 + int(sd > 0.0))
 		y = st - 0.3
 		au = au2
 		av = av2

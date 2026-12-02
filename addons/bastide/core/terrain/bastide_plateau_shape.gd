@@ -186,15 +186,37 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 			var oj := outer[j] + (outer[i] - outer[j]) * 0.01 - out_n * 0.06
 			var ii := oi - out_n * GUARD_THICK
 			var ij := oj - out_n * GUARD_THICK
-			for yy in [ct - 0.06, ct + GUARD_H - 0.1 + jit]:
-				for q: Vector2 in [ii, ij, oj, oi]:
-					kk.append(L.call(q.x, yy, q.y))
-			mb.add_block(ROLE_STONE, kk, 0.03, 0.01, cc.darkened(0.06), mortar)
-			var ck2: Array = []
-			for yy in [ct + GUARD_H - 0.1 + jit, ct + GUARD_H + jit]:
-				for q: Vector2 in [ii - out_n * 0.05, ij - out_n * 0.05, oj + out_n * 0.05, oi + out_n * 0.05]:
-					ck2.append(L.call(q.x, yy, q.y))
-			mb.add_block(ROLE_STONE, ck2, 0.02, 0.006, cc.lightened(0.05), mortar, true)
+			if ws.cap_roof:
+				# Style à petits toits : muret blanc enduit coiffé d'un chaperon de tuiles sombres.
+				var wht := Color(0.9, 0.88, 0.82, 1.0)
+				var tile := Color(ws.cap_color, 1.0)
+				var wy := ct + GUARD_H - 0.22
+				for yy in [ct - 0.06, wy]:
+					for q: Vector2 in [ii + out_n * 0.08, ij + out_n * 0.08, oj - out_n * 0.04, oi - out_n * 0.04]:
+						kk.append(L.call(q.x, yy, q.y))
+				mb.add_block(ROLE_STONE, kk, 0.01, 0.0, wht, wht.darkened(0.08))
+				var ck2: Array = []
+				for yy in [wy, wy + 0.12]:
+					for q: Vector2 in [ii - out_n * 0.1, ij - out_n * 0.1, oj + out_n * 0.12, oi + out_n * 0.12]:
+						ck2.append(L.call(q.x, yy, q.y))
+				mb.add_block(ROLE_STONE, ck2, 0.0, 0.0, tile, tile.darkened(0.2), true)
+				var mid_i := (ii + oi) * 0.5
+				var mid_j := (ij + oj) * 0.5
+				var rk: Array = []
+				for yy in [wy + 0.12, wy + 0.24]:
+					for q: Vector2 in [mid_i - out_n * 0.09, mid_j - out_n * 0.09, mid_j + out_n * 0.09, mid_i + out_n * 0.09]:
+						rk.append(L.call(q.x, yy, q.y))
+				mb.add_block(ROLE_STONE, rk, 0.03, 0.0, tile.darkened(0.08), tile.darkened(0.25))
+			else:
+				for yy in [ct - 0.06, ct + GUARD_H - 0.1 + jit]:
+					for q: Vector2 in [ii, ij, oj, oi]:
+						kk.append(L.call(q.x, yy, q.y))
+				mb.add_block(ROLE_STONE, kk, 0.03, 0.01, cc.darkened(0.06), mortar)
+				var ck2: Array = []
+				for yy in [ct + GUARD_H - 0.1 + jit, ct + GUARD_H + jit]:
+					for q: Vector2 in [ii - out_n * 0.05, ij - out_n * 0.05, oj + out_n * 0.05, oi + out_n * 0.05]:
+						ck2.append(L.call(q.x, yy, q.y))
+				mb.add_block(ROLE_STONE, ck2, 0.02, 0.006, cc.lightened(0.05), mortar, true)
 		else:
 			for yy in [ct - 0.06, ct + CAP + jit]:
 				for q: Vector2 in [cope[i] + (cope[j] - cope[i]) * 0.02, cope[j] - (cope[j] - cope[i]) * 0.02,

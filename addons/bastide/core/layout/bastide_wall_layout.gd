@@ -160,7 +160,7 @@ func castle_half(y: float) -> float:
 	return half_top + (half_base - half_top) * pow(1.0 - t, CASTLE_CURVE)
 
 
-const CASTLE_CURVE := 1.7
+const CASTLE_CURVE := 2.6
 
 
 ## Demi-largeur du sommet (sous le petit toit ou le chaperon).

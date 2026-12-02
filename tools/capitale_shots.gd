@@ -99,6 +99,15 @@ func _run() -> void:
 	for b: Dictionary in branches:
 		site.apply_record(int(b["id"]), b)
 	print("chemins de porte : ", branches.size())
+	if OS.has_environment("LAYOUT"):
+		for id in site.ids():
+			var r: Dictionary = site.get_record(id)
+			var nd := site.node_of(id)
+			if r.get("kind") == "plateau" and nd:
+				print("palier ", r.get("level"), " escaliers ", nd.last_anchors.get("stair_list"))
+			if r.get("kind") == "house" and nd:
+				var dd: Array = (nd as BastideBuilding).describe().get("doors", [])
+				print("maison ", id, " ", r["points"][0], " portes ", dd.map(func(x: Dictionary) -> String: return "%s→%s" % [x["pos"], x["out"]]))
 	var tb := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - tb < 60000:
 		var ok2 := true
@@ -212,11 +221,16 @@ func _run() -> void:
 		# Le hameau au premier plan, la capitale derrière : le contraste d'échelle.
 		[Vector3(-70, g + 16, 150), Vector3(-4, g + 18, -20), 50.0, "contraste"],
 		[Vector3(70, g + 75, 120), Vector3(0, g + 12, -35), 50.0, "capitale_ensemble"],
-		[Vector3(24, g + 10, 38), Vector3(0, g + 9, 4), 60.0, "capitale_escaliers"],
-		[Vector3(16, g + 31, -36), Vector3(0, g + 36, -70), 60.0, "capitale_sommet"],
-		[Vector3(-22, g + 4, 126), Vector3(-24, g + 3, 100), 60.0, "hameau"],
-		# La porterie et les tours d'angle du rempart, depuis l'avenue.
-		[Vector3(18, g + 5, 78), Vector3(0, g + 7, 44), 58.0, "porterie"],
+		# De haut, dans l'axe : escaliers alignés sur l'avenue, rues et chemins des portes.
+		[Vector3(0, g + 120, -10), Vector3(0, g, -30), 55.0, "axe_dessus"],
+		# À hauteur d'homme sur l'avenue, devant la porterie puis sous la voûte.
+		[Vector3(1.5, g + 1.6, 64), Vector3(0, g + 6, 40), 70.0, "promenade_porte"],
+		[Vector3(-1.2, g + 1.6, 49), Vector3(0, g + 4, 20), 70.0, "sous_la_voute"],
+		# Une rue du premier palier : chemins jusqu'aux portes.
+		[Vector3(-14, g + 11, 14), Vector3(-34, g + 7, -2), 60.0, "rue_palier1"],
+		# Jardins d'eau et champs dans l'enceinte ; rizières hors les murs.
+		[Vector3(-40, g + 30, -10), Vector3(-62, g + 7, -50), 55.0, "jardin_eau"],
+		[Vector3(60, g + 22, 110), Vector3(30, g, 70), 55.0, "rizieres"],
 	]
 	if OS.get_environment("ONLY") != "":
 		views = views.filter(func(v3: Array) -> bool: return String(v3[3]) in OS.get_environment("ONLY").split(","))
@@ -312,10 +326,10 @@ func _capital_records(g: float) -> Array:
 			"points": [[92, 0, -90], [130, 0, -90], [130, 0, 30], [92, 0, 30]]},
 		# --- Hameau paysan dans la plaine ---------------------------------------------
 		{"kind": "path", "seed": 90, "style": JP, "points": [[-40, 0, 112], [-26, 0, 104], [-10, 0, 90], [0, 0, 78], [0, 0, 70]]},
-		{"kind": "house", "seed": 91, "style": JP, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
-		{"kind": "house", "seed": 92, "style": JP, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
-		{"kind": "house", "seed": 93, "style": JP, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
-		{"kind": "house", "seed": 94, "style": JP, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
+		{"kind": "house", "seed": 91, "style": JP, "door": 2, "shape": 2, "points": [[-36, 0, 96], [-30, 0, 96], [-30, 0, 101], [-36, 0, 101]]},
+		{"kind": "house", "seed": 92, "style": JP, "door": 0, "shape": 2, "points": [[-22, 0, 108], [-16, 0, 108], [-16, 0, 113], [-22, 0, 113]]},
+		{"kind": "house", "seed": 93, "style": JP, "door": 2, "shape": 3, "points": [[-20, 0, 90], [-15, 0, 90], [-15, 0, 94], [-20, 0, 94]]},
+		{"kind": "house", "seed": 94, "style": JP, "door": 2, "points": [[-46, 0, 104], [-39, 0, 104], [-39, 0, 110], [-46, 0, 110]]},
 		{"kind": "farm", "seed": 95, "style": JP, "closed": true, "farm_kind": 0,
 			"points": [[-6, 0, 98], [10, 0, 98], [10, 0, 112], [-6, 0, 112]]},
 		{"kind": "fence", "seed": 96, "style": JP, "variant": 1, "closed": false,
@@ -335,13 +349,13 @@ func _door_paths(site: BastideBuildSite, first_id: int) -> Array:
 	var streets: Array = []
 	for id in site.ids():
 		var r: Dictionary = site.get_record(id)
-		if r.get("kind") == "path" and float(r.get("width", 0.0)) > 2.0:
+		if r.get("kind") == "path" and (float(r.get("width", 0.0)) > 2.0 or int(r.get("seed", 0)) == 90):
 			streets.append(r)
 	var out: Array = []
 	var n := 0
 	for id in site.ids():
 		var r: Dictionary = site.get_record(id)
-		if r.get("kind") != "house" or not r.has("door"):
+		if r.get("kind") != "house":
 			continue
 		var node := site.node_of(id) as BastideBuilding
 		if node == null:

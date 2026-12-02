@@ -27,7 +27,9 @@ static func plan(points: PackedVector3Array, seed: int, gs: BastideGardenStyle, 
 	out["door_end"] = snap["door_end"]
 	var fixed_s := BastideGardenRules.DOOR_APPROACH - BastideGardenRules.DOOR_GAP + 0.3 if not (snap["door_start"] as Dictionary).is_empty() else 0.0
 	var fixed_e := BastideGardenRules.DOOR_APPROACH - BastideGardenRules.DOOR_GAP + 0.3 if not (snap["door_end"] as Dictionary).is_empty() else 0.0
-	pts = BastideGardenRules.meander(pts, seed, 0.22 * w / 1.5, fixed_s, fixed_e)
+	# Sentier : il ondule un peu ; rue ou avenue (large) : droite, comme tracée au cordeau.
+	var wobble := 0.22 * w / 1.5 if w < 2.5 else 0.06
+	pts = BastideGardenRules.meander(pts, seed, wobble, fixed_s, fixed_e)
 	if pts.size() > 2:
 		pts = BastideStroke.smooth(pts, false, 2, 0.25, 0.5)
 	var center := BastideStroke.resample(pts, 0.35)

@@ -20,6 +20,8 @@ const CAP := 0.24
 const MIN_DROP := 0.45
 ## Biais maximal d'un escalier par rapport au mur (degrés) : il suit le chemin.
 const STAIR_SKEW := 35.0
+## En deçà de cet écart (degrés) avec la perpendiculaire au mur, l'escalier est droit.
+const STAIR_SNAP := 14.0
 ## Escalier monumental (demi-largeur au moins MONUMENTAL, chemin large) : un repos
 ## toutes les LAND_EVERY marches, parapets plus épais et plus hauts.
 const MONUMENTAL := 1.8
@@ -192,6 +194,10 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	res.mesh = mb.commit({ROLE_STONE: style.get_material(), ROLE_LEAF: style.get_foliage_material(),
 		ROLE_PAPER: style.get_paper_material()})
 	res.anchors["stairs"] = stairs.size()
+	var sl: Array = []
+	for st: Dictionary in stairs:
+		sl.append({"x": st["x"], "n": st["n"], "hw": st["hw"], "count": st["count"], "ground": st["ground"]})
+	res.anchors["stair_list"] = sl
 	var lights := PackedVector3Array()
 	for s: Dictionary in stairs:
 		for p: Vector3 in s.get("lanterns", []):
@@ -232,7 +238,12 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 				# que le chemin arrive bien dans l'axe des marches ; au plus 35° de
 				# biais par rapport au mur, au-delà le mur ne s'ouvrirait plus net.
 				var wall_n := -BastidePolygon.inward_normal(poly, i)
-				var nn := (b - a).normalized() if ina else (a - b).normalized()
+				# Sens du chemin pris sur une corde de ±5 m (pas sur un petit segment qui
+				# ondule) ; presque perpendiculaire au mur : exactement perpendiculaire.
+				var chord := _chord(pts, k, x, 5.0)
+				var nn := chord if ina else -chord
+				if nn.dot(wall_n) > cos(deg_to_rad(STAIR_SNAP)):
+					nn = wall_n
 				var cos_max := cos(deg_to_rad(STAIR_SKEW))
 				if nn.dot(wall_n) < cos_max:
 					var side := signf(wall_n.cross(nn))
@@ -378,3 +389,30 @@ static func _offset(k: int, count: int, hw: float) -> float:
 	if hw >= MONUMENTAL:
 		d += floori(maxi(mini(k, count - 1), 0) / float(LAND_EVERY)) * LAND
 	return d
+
+
+## Direction (xz) d'une polyligne autour du point `at` du segment k : de `reach`
+## mètres avant à `reach` mètres après (sens des indices croissants).
+static func _chord(pts: PackedVector3Array, k: int, at: Vector2, reach: float) -> Vector2:
+	var back := at
+	var acc := 0.0
+	var prev := at
+	var i := k
+	while i >= 0 and acc < reach:
+		var q := Vector2(pts[i].x, pts[i].z)
+		acc += prev.distance_to(q)
+		prev = q
+		back = q
+		i -= 1
+	var fwd := at
+	acc = 0.0
+	prev = at
+	i = k + 1
+	while i < pts.size() and acc < reach:
+		var q := Vector2(pts[i].x, pts[i].z)
+		acc += prev.distance_to(q)
+		prev = q
+		fwd = q
+		i += 1
+	var d := fwd - back
+	return d.normalized() if d.length() > 1e-4 else Vector2(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z).normalized()

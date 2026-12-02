@@ -857,6 +857,12 @@ func _test_monumental_stairs() -> void:
 	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 3.0), 24 * BastidePlateauShape.RUN + 2 * BastidePlateauShape.LAND), "un repos toutes les 12 marches")
 	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 1.0), 24 * BastidePlateauShape.RUN), "escalier ordinaire : pas de repos")
 	check(BastidePlateauShape._margin(3.0) > BastidePlateauShape._margin(1.0), "parapets plus épais sur un grand escalier")
+	# Un chemin qui ondule : l'escalier suit sa direction moyenne, pas un petit segment.
+	var wavy := PackedVector3Array()
+	for i in 40:
+		wavy.append(Vector3(sin(i * 0.9) * 0.4, 0, -10.0 + i * 0.5))
+	var ch := BastidePlateauShape._chord(wavy, 20, Vector2(wavy[20].x, wavy[20].z), 5.0)
+	check(ch.dot(Vector2(0, 1)) > cos(deg_to_rad(BastidePlateauShape.STAIR_SNAP)), "la corde de ±5 m ignore les ondulations (%.1f°)" % rad_to_deg(acos(clampf(ch.dot(Vector2(0, 1)), -1.0, 1.0))))
 
 
 func _test_plants_keep_clear() -> void:

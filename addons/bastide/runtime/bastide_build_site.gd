@@ -420,6 +420,13 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var fk := int(rec.get("forest_kind", 0))
 		if int(fo.forest_kind) != fk:
 			fo.forest_kind = fk
+		# Bosquets de ville : arbres plus petits, plus ou moins serrés.
+		var ts := float(rec.get("tree_scale", 1.0))
+		if not is_equal_approx(fo.tree_scale, ts):
+			fo.tree_scale = ts
+		var dn := float(rec.get("density", 1.0))
+		if not is_equal_approx(fo.density, dn):
+			fo.density = dn
 		fo.set_footprint(local)
 	elif node is BastidePond:
 		var po := node as BastidePond

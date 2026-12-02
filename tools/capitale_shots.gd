@@ -400,6 +400,41 @@ func _capital_records(g: float) -> Array:
 		"points": [[74, 0, -62], [80, 0, -62], [80, 0, -22], [74, 0, -22]]})
 	d.append({"kind": "plants", "seed": 342, "style": JP, "points": [[-77, 0, -12], [-77, 0, -2]]})
 	d.append({"kind": "plants", "seed": 343, "style": JP, "points": [[77, 0, -12], [77, 0, -2]]})
+	# --- Verdure de capitale : allées plantées, bosquets, jardins, sanctuaire ----
+	# Allée de cerisiers puis de pins le long de l'avenue, sur le plat de chaque palier
+	# (pas sur les escaliers) : bandes étroites de petits arbres.
+	var alley := [[14.0, 38.0, 4], [-14.0, -5.0, 4], [-34.0, -26.0, 5], [-55.0, -42.0, 5], [-74.0, -60.0, 5]]
+	for i in alley.size():
+		var z0: float = alley[i][0]
+		var z1: float = alley[i][1]
+		for e: float in [-1.0, 1.0]:
+			var xa := minf(e * 4.2, e * 8.0)
+			var xb := maxf(e * 4.2, e * 8.0)
+			d.append({"kind": "forest", "seed": 400 + i * 2 + int(e > 0.0), "style": JP, "forest_kind": alley[i][2],
+				"tree_scale": 0.55, "density": 1.3, "points": [[xa, 0, minf(z0, z1)], [xb, 0, minf(z0, z1)], [xb, 0, maxf(z0, z1)], [xa, 0, maxf(z0, z1)]]})
+	# Arbres qui débordent du rempart, derrière le faubourg (vus de la plaine).
+	for e: float in [-1.0, 1.0]:
+		d.append({"kind": "forest", "seed": 420 + int(e > 0.0), "style": JP, "forest_kind": 3, "tree_scale": 0.75, "density": 1.1,
+			"points": [[minf(e * 14.0, e * 60.0), 0, 36.5], [maxf(e * 14.0, e * 60.0), 0, 36.5], [maxf(e * 14.0, e * 60.0), 0, 41.5], [minf(e * 14.0, e * 60.0), 0, 41.5]]})
+	# Bosquets aux angles des paliers et le long des enceintes intérieures.
+	var groves := [[-70, -8, -60, 0, 4], [60, -8, 70, 0, 3], [-54, -34, -46, -24, 3], [46, -34, 54, -24, 4],
+		[-40, -56, -30, -46, 5], [30, -56, 40, -46, 3], [-26, -76, -19, -62, 3], [19, -76, 26, -62, 4]]
+	for i in groves.size():
+		var gq: Array = groves[i]
+		d.append({"kind": "forest", "seed": 430 + i, "style": JP, "forest_kind": gq[4], "tree_scale": 0.7, "density": 1.0,
+			"points": [[gq[0], 0, gq[1]], [gq[2], 0, gq[1]], [gq[2], 0, gq[3]], [gq[0], 0, gq[3]]]})
+	# Massifs fleuris le long des rues de palier.
+	var beds := [[-4.5], [-24.0], [-46.5]]
+	for i in beds.size():
+		var z: float = beds[i][0]
+		for e: float in [-1.0, 1.0]:
+			d.append({"kind": "plants", "seed": 450 + i * 2 + int(e > 0.0), "style": JP,
+				"points": [[e * 10.0, 0, z], [e * 22.0, 0, z], [e * 34.0, 0, z]]})
+	# Jardin d'eau dans la cour du palier 3 et sanctuaire (torii) au bord de l'avenue.
+	d.append({"kind": "pond", "seed": 460, "style": JP, "closed": true, "pond_kind": 0,
+		"points": [[-24, 0, -42], [-14, 0, -41], [-13, 0, -35], [-23, 0, -34]]})
+	d.append({"kind": "plants", "seed": 461, "style": JP, "points": [[-26, 0, -38], [-20, 0, -32]]})
+	d.append({"kind": "torii", "seed": 462, "style": JP, "points": [[-3.8, 0, 40.0], [3.8, 0, 40.0]]})
 	# Rangées de maisons, portes sur la rue de leur palier.
 	_row(d, 200, [Vector2(14, 28), Vector2(32, 46), Vector2(50, 62)], -12.0, 1.0, 2)
 	_row(d, 220, [Vector2(10, 24), Vector2(28, 40)], -35.0, -24.0, 2)

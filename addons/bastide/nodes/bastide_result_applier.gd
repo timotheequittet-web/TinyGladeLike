@@ -9,6 +9,7 @@ extends RefCounted
 ## ne stocke donc que le tracé, le style et la seed ; tout est régénéré au chargement.
 
 const MESH_NAME := &"_BastideMesh"
+const SHADOW_NAME := &"_BastideShadow"
 const BODY_NAME := &"_BastideBody"
 const MULTI_PREFIX := "_BastideMulti"
 const TREES_NAME := &"_BastideTrees"
@@ -25,8 +26,20 @@ static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool
 	mi.mesh = result.mesh
 	if result.mesh and result.mesh.has_meta(BastideDrape.CPU_ARRAYS):
 		result.mesh.remove_meta(BastideDrape.CPU_ARRAYS)  # plus utile : libère la copie
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if result.mesh_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.set_meta(&"mesh_shadow", result.mesh_shadow)
+	var own_shadow := result.mesh_shadow and result.shadow_mesh == null
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if own_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_meta(&"mesh_shadow", own_shadow)
+	var sh := host.get_node_or_null(NodePath(SHADOW_NAME)) as MeshInstance3D
+	if result.shadow_mesh and result.mesh_shadow:
+		if sh == null:
+			sh = MeshInstance3D.new()
+			sh.name = SHADOW_NAME
+			host.add_child(sh, false, Node.INTERNAL_MODE_BACK)
+		sh.mesh = result.shadow_mesh
+		sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		sh.visibility_parent = mi.visibility_parent
+	elif sh:
+		sh.queue_free()
 	_apply_instances(host, result.instances)
 	if keep_collision:
 		return
@@ -52,7 +65,7 @@ static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool
 
 
 static func clear(host: Node3D) -> void:
-	for n in [MESH_NAME, BODY_NAME, TREES_NAME]:
+	for n in [MESH_NAME, BODY_NAME, TREES_NAME, SHADOW_NAME]:
 		var node := host.get_node_or_null(NodePath(n))
 		if node:
 			node.queue_free()
@@ -123,6 +136,6 @@ static func _apply_instances(host: Node3D, groups: Array) -> void:
 static func geometry(host: Node3D) -> Array[GeometryInstance3D]:
 	var out: Array[GeometryInstance3D] = []
 	for c in host.get_children(true):
-		if c is GeometryInstance3D and (c.name == MESH_NAME or String(c.name).begins_with(MULTI_PREFIX)):
+		if c is GeometryInstance3D and (c.name == MESH_NAME or c.name == SHADOW_NAME or String(c.name).begins_with(MULTI_PREFIX)):
 			out.append(c)
 	return out

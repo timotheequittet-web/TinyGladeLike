@@ -138,6 +138,11 @@ func _apply_look() -> void:
 				gi.cast_shadow = cast
 			elif gi.has_meta(&"cast"):
 				gi.cast_shadow = gi.get_meta(&"cast")
+		elif gi.name == BastideResultApplier.SHADOW_NAME:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if cast == GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
+					else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			gi.transparency = 0.0
+			gi.material_overlay = null
 		else:
 			gi.cast_shadow = cast if gi.get_meta(&"mesh_shadow", true) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -291,6 +296,12 @@ func _make_job() -> Callable:
 ## Regroupe les demandes : une seule génération à la fois, et une seule relance
 ## même si la courbe change dix fois pendant un glisser de point.
 ## Vrai tant qu'une génération est en file ou en cours.
+## Vrai : une version très simplifiée est préparée pour la fusion des maisons
+## lointaines (BastideCityLod).
+func wants_far_mesh() -> bool:
+	return false
+
+
 func is_rebuild_pending() -> bool:
 	return _queued or _task_id >= 0
 
@@ -325,6 +336,7 @@ func _start_build() -> void:
 	var drape := _pending_drape
 	# Pas de niveaux de détail pendant un geste (aperçu refait à chaque image).
 	var lods := not live_edit
+	var far := lods and wants_far_mesh()
 	_task_id = WorkerThreadPool.add_task(func() -> void:
 		var result := _timed(job)
 		# Pose sur le relief ici, sur le thread, quand le maillage est gardé côté
@@ -334,7 +346,7 @@ func _start_build() -> void:
 			result.stats["drape_thread"] = true
 			if lods:
 				var t1 := Time.get_ticks_usec()
-				if BastideMeshLod.apply(result):
+				if BastideMeshLod.apply(result, far):
 					result.stats["lod_ms"] = snappedf((Time.get_ticks_usec() - t1) / 1000.0, 0.1)
 		var me: Object = self_ref.get_ref()
 		if me:

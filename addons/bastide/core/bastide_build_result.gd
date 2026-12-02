@@ -9,6 +9,9 @@ var mesh: ArrayMesh
 ## Le maillage porte-t-il ombre ? Non pour ce qui est plaqué au sol (chemins dallés) :
 ## des centaines de milliers de triangles de moins dans chaque passe d'ombre.
 var mesh_shadow := true
+## Ombre préparée à part (une seule surface, voir BastideMeshLod) : le maillage
+## visible ne porte alors plus d'ombre, celui-ci la porte seul.
+var shadow_mesh: ArrayMesh
 ## Triangles de collision simplifiés (3 sommets par triangle), indépendants du détail des pierres.
 var collision_faces := PackedVector3Array()
 ## Informations de debug : nombre de pierres, triangles, temps de génération…

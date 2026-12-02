@@ -300,6 +300,39 @@ func _run() -> void:
 		print("capture ", v2[3], " : appels de dessin ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			" + ombres ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME),
 			", objets ", RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME))
+		if OS.has_environment("CALLS_SPLIT"):
+			# Part de chaque groupe de la scène : on le cache, on recompte.
+			var calls := func() -> int:
+				return RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME) \
+					+ RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)
+			var total: int = calls.call()
+			var groups: Array = []
+			for ch in scene.get_children():
+				if ch is Node3D and ch != site:
+					groups.append([String(ch.name), [ch]])
+			var by_kind := {}
+			for id in site.ids():
+				var nd := site.node_of(id)
+				if nd:
+					var kk := String(site.get_record(id).get("kind", "?"))
+					if not by_kind.has(kk):
+						by_kind[kk] = []
+					(by_kind[kk] as Array).append(nd)
+			for kk: String in by_kind:
+				groups.append(["site/" + kk, by_kind[kk]])
+			for c in site.get_children():
+				if not site.ids().any(func(i: int) -> bool: return site.node_of(i) == c) and c is Node3D:
+					groups.append(["site/" + String(c.name), [c]])
+			for gr: Array in groups:
+				for nd: Node3D in gr[1]:
+					nd.visible = false
+				for f in 2:
+					await process_frame
+				print("  appels sans %s : -%d" % [gr[0], total - int(calls.call())])
+				for nd: Node3D in gr[1]:
+					nd.visible = true
+			for f in 2:
+				await process_frame
 	quit()
 
 

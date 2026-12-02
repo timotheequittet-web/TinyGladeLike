@@ -11,6 +11,9 @@ extends StaticBody3D
 ## donnée à `set_trunks`), `tree_at` retrouve l'arbre visé et `remove_tree` retire sa
 ## collision et efface ses instances dans les MultiMesh de la structure.
 
+## Instances retouchées (arbre abattu, recalé au sol) : BastideInstanceBatch refait ses lots.
+signal instances_changed
+
 const GROUP := &"bastide_trees"
 ## Hauteur des cylindres : de quoi buter dessus en promenade, sans monter dans les couronnes.
 const DEFAULT_HEIGHT := 6.0
@@ -79,12 +82,14 @@ func remove_tree(id: int) -> bool:
 			if mmi and mmi.multimesh and int(part[1]) < mmi.multimesh.instance_count:
 				var xf := mmi.multimesh.get_instance_transform(int(part[1]))
 				mmi.multimesh.set_instance_transform(int(part[1]), Transform3D(Basis.from_scale(Vector3.ONE * 1e-4), xf.origin))
+		instances_changed.emit()
 	return true
 
 
 ## Recale au sol les arbres posés dans `area` (monde, x/z) après un changement de
 ## relief : leurs instances et leur collision montent ou descendent d'autant.
 func resnap(field: BastideHeightField, area: Rect2) -> void:
+	var moved := false
 	for id: int in _owners:
 		var t: Dictionary = _trunks[id]
 		var w := to_global(t["pos"])
@@ -97,12 +102,15 @@ func resnap(field: BastideHeightField, area: Rect2) -> void:
 		var h := float(t.get("h", DEFAULT_HEIGHT))
 		shape_owner_set_transform(_owners[id], Transform3D(Basis.IDENTITY, (t["pos"] as Vector3) + Vector3(0, h * 0.5, 0)))
 		if host:
+			moved = true
 			for part: Array in t.get("parts", []):
 				var mmi := host.get_node_or_null(NodePath("%s%d" % [BastideResultApplier.MULTI_PREFIX, int(part[0])])) as MultiMeshInstance3D
 				if mmi and mmi.multimesh and int(part[1]) < mmi.multimesh.instance_count:
 					var xf := mmi.multimesh.get_instance_transform(int(part[1]))
 					xf.origin.y += dy
 					mmi.multimesh.set_instance_transform(int(part[1]), xf)
+	if moved:
+		instances_changed.emit()
 
 
 ## Formes partagées (rayon arrondi au cm près : quelques dizaines de formes au plus).

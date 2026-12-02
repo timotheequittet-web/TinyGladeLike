@@ -32,6 +32,11 @@ extends Node3D
 ##   civ     : String (statues : dossier kit/statues/<civ>/ des modèles .glb)
 ##   style   : chemin du .tres de style
 
+## Maisons lointaines fusionnées par quartier (voir BastideCityLod).
+@export var city_lod := true
+## Groupes d'arbres et de plantes de toutes les forêts réunis par case (BastideInstanceBatch).
+@export var batch_instances := true
+
 signal structure_added(id: int)
 signal structure_changed(id: int)
 signal structure_removed(id: int)
@@ -70,6 +75,16 @@ var _live := {}  # id -> true : structures en cours de geste (voir end_live)
 
 
 func _ready() -> void:
+	if city_lod and get_node_or_null(^"Quartiers") == null:
+		var lod := BastideCityLod.new()
+		lod.name = "Quartiers"
+		lod.site = self
+		add_child(lod)
+	if batch_instances and get_node_or_null(^"Bois") == null:
+		var batch := BastideInstanceBatch.new()
+		batch.name = "Bois"
+		batch.site = self
+		add_child(batch)
 	if auto_garden and garden == null:
 		garden = BastideGarden.new()
 		garden.name = "Jardin"

@@ -152,7 +152,12 @@ func _process(_delta: float) -> void:
 
 
 func _dress(id: int, node: BastideStructure) -> void:
-	var anchors: Dictionary = node.last_anchors.duplicate(true)
+	# Sans la version lointaine de la maison (gros tableaux inutiles ici).
+	var anchors := {}
+	for k: Variant in node.last_anchors:
+		if k != BastideMeshLod.FAR:
+			anchors[k] = node.last_anchors[k]
+	anchors = anchors.duplicate(true)
 	var sd := node.seed
 	var out := {}
 	_task_out = out

@@ -147,7 +147,7 @@ func _run() -> void:
 			print("attente ", (Time.get_ticks_msec() - t0) / 1000.0, " s, en cours : ", pend)
 		await process_frame
 	print("construit en ", (Time.get_ticks_msec() - t0) / 1000.0, " s")
-	for i in 120:
+	for i in int(OS.get_environment("SETTLE")) if OS.has_environment("SETTLE") else 120:
 		await process_frame
 	if OS.has_environment("REBUILD"):
 		for id in site.ids():
@@ -172,10 +172,10 @@ func _run() -> void:
 		return
 	var views := [
 		# Le hameau au premier plan, la capitale derrière : le contraste d'échelle.
-		[Vector3(-62, g + 14, 150), Vector3(-6, g + 16, -10), 52.0, "contraste"],
+		[Vector3(-70, g + 16, 150), Vector3(-4, g + 18, -20), 50.0, "contraste"],
 		[Vector3(70, g + 75, 120), Vector3(0, g + 12, -35), 50.0, "capitale_ensemble"],
-		[Vector3(22, g + 10, 62), Vector3(0, g + 9, 14), 58.0, "capitale_escaliers"],
-		[Vector3(-30, g + 40, -20), Vector3(0, g + 34, -70), 60.0, "capitale_sommet"],
+		[Vector3(24, g + 10, 38), Vector3(0, g + 9, 4), 60.0, "capitale_escaliers"],
+		[Vector3(16, g + 31, -36), Vector3(0, g + 36, -70), 60.0, "capitale_sommet"],
 		[Vector3(-22, g + 4, 126), Vector3(-24, g + 3, 100), 60.0, "hameau"],
 	]
 	if OS.get_environment("ONLY") != "":
@@ -183,7 +183,7 @@ func _run() -> void:
 	for v2: Array in views:
 		cam.fov = v2[2]
 		cam.look_at_from_position(v2[0], v2[1])
-		for i in 20:
+		for i in int(OS.get_environment("VIEW_FRAMES")) if OS.has_environment("VIEW_FRAMES") else 20:
 			await process_frame
 		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(v2[3] + ".png"))
 		print("capture ", v2[3])

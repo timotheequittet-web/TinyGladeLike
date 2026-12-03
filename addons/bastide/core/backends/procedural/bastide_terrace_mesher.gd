@@ -16,10 +16,10 @@ extends RefCounted
 ## près d'elles les rejoint tout seul.
 ##
 ## Sur le relief (`ground` fourni) : le plancher reste d'aplomb à la hauteur de pose,
-## mais tout ce qui touche le sol (pierres d'assise, pierre de seuil, marches) est
-## posé sur le sol réel : les poteaux de bois descendent jusqu'à leur pierre, et
-## quand le plancher est haut, de vraies marches de pierre mènent à la pierre de
-## seuil, au lieu d'une pierre étirée en colonne.
+## mais tout ce qui touche le sol (pierres d'assise, marches) est posé sur le sol
+## réel : les poteaux de bois descendent jusqu'à leur pierre. Quand le plancher est
+## haut, la pierre de seuil reste contre lui sur un socle de pierre, et de vraies
+## marches de pierre descendent d'elle vers le chemin (jamais de pierre étirée).
 
 const ROLE_STONE := BastideGardenMesher.ROLE_STONE
 const ROLE_WOOD := BastideGardenMesher.ROLE_WOOD
@@ -204,9 +204,7 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	var mid := (rect[esid] + rect[(esid + 1) % 4]) * 0.5
 	var sw: float = pl["step_width"]
 	if hside >= 0:
-		# Engawa : grande pierre de seuil posée sur le sol, et parfois une paire de
-		# geta dessus. Plancher haut : de vraies marches de pierre (contremarches
-		# égales, STONE_RISE au plus) descendent jusqu'à elle.
+		# Engawa : grande pierre de seuil, et parfois une paire de geta dessus.
 		var sk := BastideRng.key(seed, "kutsunugi")
 		var st_h := minf(0.22, h * 0.5)
 		# Sol sous un rectangle (centre, demi-côtés) : [plus bas, plus haut].
@@ -218,38 +216,52 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 				lo = minf(lo, gq)
 				hi = maxf(hi, gq)
 			return Vector2(lo, hi)
+		# La pierre de seuil reste toujours contre le plancher, une contremarche plus bas :
+		# c'est elle qu'on voit comme la marche de l'engawa (les geta y sont posées).
+		# Plancher haut : elle repose sur un socle de pierre, et des marches de pierre
+		# descendent d'elle vers le chemin.
+		var sp := mid + nrm * 0.46
+		var gs_seat: Vector2 = g_span.call(sp, 0.6, 0.38)
+		# Dessus de la pierre : au-dessus du sol partout, même sur une pente.
+		var st_top := minf(maxf(gs_seat.x + st_h, gs_seat.y + 0.06), top - 0.08)
+		var high := top - st_top > STONE_RISE + 0.01
+		if high:
+			st_top = top - minf(0.22, STONE_RISE)
+		var g_foot := gs_seat.x
 		var n := 1
-		var gs_foot := Vector2.ZERO
-		var st_top := 0.0
-		for it in 3:
-			gs_foot = g_span.call(mid + nrm * ((n - 1) * STONE_RUN + 0.46), 0.6, 0.38)
-			# Le dessus de la pierre dépasse du sol partout, même sur une pente.
-			st_top = minf(maxf(gs_foot.x + st_h, gs_foot.y + 0.06), top - 0.08)
-			n = clampi(ceili((top - st_top) / STONE_RISE - 0.001), 1, MAX_STONE_STEPS + 1)
-		var g_foot := gs_foot.x
-		var rise := (top - st_top) / n
 		var half := minf(sw * 0.5, 0.65)
-		for k in range(1, n):
-			var d0 := (k - 1) * STONE_RUN - 0.03
-			var d1 := k * STONE_RUN
-			var yt := top - k * rise
-			var hw := half + BastideRng.signed_at(seed, "marche_l", k) * 0.03
-			var yb: float = (g_span.call(mid + nrm * ((d0 + d1) * 0.5), hw, (d1 - d0) * 0.5) as Vector2).x - 0.25
-			var sc := BastideGardenMesher.tint(stone, BastideRng.signed_at(seed, "marche_t", k) * 0.05)
-			var kk := _oriented(mid + nrm * ((d0 + d1) * 0.5), sdir, nrm, hw, (d1 - d0) * 0.5, yb, yt)
-			mb.add_block(ROLE_STONE, kk, 0.035, 0.01, sc, sc.darkened(0.12))
-			if with_collision:
-				result.add_box(kk)
-		var sp := mid + nrm * ((n - 1) * STONE_RUN + 0.46)
-		BastideGardenMesher.slab(mb, sp + Vector3(0, g_foot, 0), 0.36, maxf(st_top - g_foot, 0.03), atan2(sdir.z, sdir.x), sk,
-				stone.lightened(0.05), 8, 1.65, -0.08)
-		st_top = maxf(st_top, g_foot + 0.03)
-		if n > 1:
+		var seat_end := 0.46 + 0.34
+		if high:
+			# Socle sous la pierre de seuil, enterré.
+			var pc := stone.darkened(0.08)
+			mb.add_block(ROLE_STONE, _oriented(sp, sdir, nrm, half, 0.3, gs_seat.x - 0.25, st_top - 0.06), 0.035, 0.01, pc, pc.darkened(0.12))
+			# Marches qui descendent de la pierre jusqu'au sol (contremarches égales).
+			var g_end := gs_seat.x
+			for it in 3:
+				n = clampi(ceili((st_top - g_end) / STONE_RISE - 0.001), 1, MAX_STONE_STEPS + 1)
+				g_end = (g_span.call(mid + nrm * (seat_end + (n - 1) * STONE_RUN + 0.2), half, 0.2) as Vector2).x
+			var rise := (st_top - g_end) / n
+			for k in range(1, n):
+				var d0 := seat_end + (k - 1) * STONE_RUN - 0.06
+				var d1 := seat_end + k * STONE_RUN
+				var yt := st_top - k * rise
+				var hw := half + BastideRng.signed_at(seed, "marche_l", k) * 0.03
+				var yb: float = (g_span.call(mid + nrm * ((d0 + d1) * 0.5), hw, (d1 - d0) * 0.5) as Vector2).x - 0.25
+				var sc := BastideGardenMesher.tint(stone.lightened(0.04), BastideRng.signed_at(seed, "marche_t", k) * 0.05)
+				var kk := _oriented(mid + nrm * ((d0 + d1) * 0.5), sdir, nrm, hw, (d1 - d0) * 0.5, yb, yt)
+				mb.add_block(ROLE_STONE, kk, 0.035, 0.01, sc, sc.darkened(0.12))
+				if with_collision:
+					result.add_box(kk)
 			# Le chemin rejoint le pied des marches.
-			(pl["door"] as Dictionary)["pos"] = mid + nrm * (0.1 + (n - 1) * STONE_RUN)
+			(pl["door"] as Dictionary)["pos"] = mid + nrm * (seat_end + (n - 1) * STONE_RUN + 0.1)
+			g_foot = st_top - 0.3
+		BastideGardenMesher.slab(mb, sp + Vector3(0, g_foot, 0), 0.36, maxf(st_top - g_foot, 0.03), atan2(sdir.z, sdir.x), sk,
+				stone.lightened(0.05), 8, 1.65, -0.08 if not high else 0.0)
+		st_top = maxf(st_top, g_foot + 0.03)
 		result.stats["stone_steps"] = n - 1
+		result.stats["seat_drop"] = snappedf(top - st_top, 0.01)
 		if with_collision:
-			result.add_box(_oriented(sp, sdir, nrm, 0.55, 0.32, g_foot - 0.1, st_top))
+			result.add_box(_oriented(sp, sdir, nrm, 0.55, 0.32, gs_seat.x - 0.1, st_top))
 		if gs.terrace_details and BastideRng.unit(BastideRng.combine(sk, 7)) < 0.7:
 			for e in [-1.0, 1.0]:
 				var gp: Vector3 = sp + sdir * (e * 0.11 + BastideGardenMesher.hs(sk, 8) * 0.04)

@@ -1275,6 +1275,8 @@ func _test_terrace_on_slope() -> void:
 	check(is_equal_approx(lift, 0.3), "posée à la hauteur de la maison (%.2f)" % lift)
 	var n: int = r.stats.get("stone_steps", 0)
 	check(n >= 2, "des marches de pierre descendent du plancher (%d)" % n)
+	var seat := float(r.stats.get("seat_drop", 9.0))
+	check(seat > 0.1 and seat <= 0.25, "la pierre de seuil reste contre le plancher, une contremarche plus bas (%.2f m)" % seat)
 	var door: Vector3 = ((r.anchors["doors"] as Array)[0] as Dictionary)["pos"]
 	check(door.x > 11.56 + 0.1 + (n - 1) * 0.25, "le chemin rejoint le pied des marches (x %.2f)" % door.x)
 	BastideDrape.apply(r, BastideHeightField.new(), Transform3D.IDENTITY, BastideDrape.Mode.RIGID, 0.3)
@@ -1292,7 +1294,7 @@ func _test_terrace_on_slope() -> void:
 			if p.x < 11.5 and p.y - float(slope.call(p.x, p.z)) > 0.3:
 				post_stone_ok = false
 				bad = p
-	check(post_stone_ok, "les pierres d'assise sous le plancher restent des pierres posées au sol %s" % bad)
+	check(post_stone_ok, "sous le plancher, rien que des pierres d'assise au ras du sol : aucune marche n'y passe %s" % bad)
 
 
 func _test_terrace_neighbours() -> void:

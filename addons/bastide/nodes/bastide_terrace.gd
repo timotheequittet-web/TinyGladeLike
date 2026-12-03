@@ -72,7 +72,17 @@ func _make_job() -> Callable:
 	var col := generate_collision
 	var e := entry_side
 	var hh := height
-	return func() -> BastideBuildResult: return BastideTerraceMesher.build(pts, s, st, ctx, col, e, hh)
+	# Sur le relief, la terrasse pose elle-même ses pierres et ses marches sur le sol.
+	var gfn := Callable()
+	var ml := -INF
+	var field := _drape_field() if is_inside_tree() else null
+	if field != null:
+		var xf := Transform3D(global_transform.basis.orthonormalized(), global_transform.origin)
+		gfn = func(x: float, z: float) -> float:
+			var w := xf * Vector3(x, 0.0, z)
+			return field.height(w.x, w.z)
+		ml = _terrain_min_lift()
+	return func() -> BastideBuildResult: return BastideTerraceMesher.build(pts, s, st, ctx, col, e, hh, gfn, ml)
 
 
 ## Pour les voisins : l'emprise réellement construite (après redressement) et les

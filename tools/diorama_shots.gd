@@ -129,6 +129,9 @@ func _run() -> void:
 		[Vector3(-12, g + 1.8, 9), Vector3(-6, g + 0.5, 4), 60.0, "d_pied_muret"],
 		# Les toits imbriqués, vus de côté.
 		[Vector3(18, g + 6, -6), Vector3(0, g + 4, -6), 55.0, "d_toits"],
+		# L'engawa et ses marches, de près (pierre de seuil, pierres d'assise).
+		[Vector3(1.5, g + 1.5, 3.0), Vector3(-2.0, g + 0.6, -2.0), 60.0, "d_engawa"],
+		[Vector3(4.0, g + 1.0, 1.5), Vector3(-1.5, g + 0.3, -2.2), 60.0, "d_engawa_cote"],
 		# De dessus : tracés du muret et du chemin.
 		[Vector3(0, g + 38, 0.5), Vector3(0, g, 0), 50.0, "d_dessus"],
 	]

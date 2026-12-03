@@ -13,6 +13,9 @@ extends RefCounted
 ## Fonctions pures, sur n'importe quel thread.
 
 enum Mode { NONE, FOLLOW, RIGID }
+## Interne : RIGID d'une structure qui s'est déjà posée elle-même sur le sol (stats
+## « rigid_lift », voir BastideTerraceMesher) : montée d'un bloc, sans étirer le pied.
+const _LIFT_ONLY := 3
 
 ## Méta d'un ArrayMesh : ses tableaux de sommets gardés côté processeur (un Array
 ## par surface). Sans elle, il faut relire le maillage au serveur de rendu, ce qui
@@ -51,7 +54,11 @@ static func apply(result: BastideBuildResult, field: BastideHeightField, xf: Tra
 	var inv := xf.affine_inverse()
 	var lift := 0.0
 	if mode == Mode.RIGID:
-		lift = maxf(_rigid_lift(result, field, xf), min_lift)
+		if result.stats.has("rigid_lift"):
+			lift = float(result.stats["rigid_lift"])
+			mode = _LIFT_ONLY
+		else:
+			lift = maxf(_rigid_lift(result, field, xf), min_lift)
 	var zones := _zones(result.anchors.get("rigid_zones", []), field, xf) if mode == Mode.FOLLOW else []
 	var steps := _steps(result.anchors.get("steps", {}), field, xf) if mode == Mode.FOLLOW else {}
 	if result.mesh:
@@ -65,14 +72,14 @@ static func apply(result: BastideBuildResult, field: BastideHeightField, xf: Tra
 		var out: Array = []
 		for t: Transform3D in g["transforms"]:
 			var w := xf * t.origin
-			var dy := lift if mode == Mode.RIGID else field.height(w.x, w.z)
+			var dy := lift if mode != Mode.FOLLOW else field.height(w.x, w.z)
 			var nt := t
 			nt.origin = inv * (w + Vector3(0, dy, 0))
 			out.append(nt)
 		g["transforms"] = out
 	for t: Dictionary in result.trunks:
 		var w := xf * (t["pos"] as Vector3)
-		var dy := lift if mode == Mode.RIGID else field.height(w.x, w.z)
+		var dy := lift if mode != Mode.FOLLOW else field.height(w.x, w.z)
 		t["pos"] = inv * (w + Vector3(0, dy, 0))
 	result.stats["terrain_lift"] = snappedf(lift, 0.01)
 	return lift
@@ -244,7 +251,7 @@ static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: T
 		w.y += g
 	else:
 		w.y += lift
-		if p.y < FOOT:
+		if p.y < FOOT and mode == Mode.RIGID:
 			# Le pied descend jusqu'au sol (soubassement), sans jamais remonter.
 			w.y = minf(w.y, g - SINK + p.y)
 	return inv * w

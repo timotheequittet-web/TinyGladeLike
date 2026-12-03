@@ -65,6 +65,7 @@ func _init() -> void:
 	_test_terrace_bridge()
 	_test_house_push_out()
 	_test_terrace_build()
+	_test_terrace_on_slope()
 	_test_terrace_neighbours()
 	_test_kit_trees()
 	_test_forest()
@@ -1256,6 +1257,42 @@ func _test_terrace_build() -> void:
 	check(r2.stats.get("entry", -1) == 2, "côté des marches choisi")
 	var r3 := BastideTerraceMesher.build(eng, 3, st, ctx, true, BastideTerraceRules.house_side(BastideTerraceRules.fit_rect(eng), ctx))
 	check(r3.stats.get("entry", -1) != BastideTerraceRules.house_side(BastideTerraceRules.fit_rect(eng), ctx), "jamais de marches contre la maison")
+
+
+func _test_terrace_on_slope() -> void:
+	print("Terrasses : engawa haut sur une pente (pierres posées sur le sol, vraies marches)")
+	var st: BastideStyle = load(JAPANESE_PATH)
+	var ctx := BastideGardenContext.from_entries([_garden_house()])
+	var eng := PackedVector3Array([Vector3(10.06, 0, 0.5), Vector3(11.56, 0, 0.5), Vector3(11.56, 0, 5.5), Vector3(10.06, 0, 5.5)])
+	var flat := func(x: float, z: float) -> float: return 0.0
+	var rf := BastideTerraceMesher.build(eng, 3, st, ctx, true, -1, 0.0, flat, 0.0)
+	check(rf.stats.get("stone_steps", -1) == 0 and is_equal_approx(float(rf.stats.get("rigid_lift", -1.0)), 0.0),
+			"sur le plat : la pierre de seuil seule, comme avant")
+	# Le sol descend de 0,4 m par mètre en s'éloignant de la maison, qui est surélevée.
+	var slope := func(x: float, z: float) -> float: return -maxf(x - 10.0, 0.0) * 0.4
+	var r := BastideTerraceMesher.build(eng, 3, st, ctx, true, -1, 0.0, slope, 0.3)
+	var lift := float(r.stats.get("rigid_lift", -1.0))
+	check(is_equal_approx(lift, 0.3), "posée à la hauteur de la maison (%.2f)" % lift)
+	var n: int = r.stats.get("stone_steps", 0)
+	check(n >= 2, "des marches de pierre descendent du plancher (%d)" % n)
+	var door: Vector3 = ((r.anchors["doors"] as Array)[0] as Dictionary)["pos"]
+	check(door.x > 11.56 + 0.1 + (n - 1) * 0.25, "le chemin rejoint le pied des marches (x %.2f)" % door.x)
+	BastideDrape.apply(r, BastideHeightField.new(), Transform3D.IDENTITY, BastideDrape.Mode.RIGID, 0.3)
+	check(is_equal_approx(float(r.stats.get("terrain_lift", -1.0)), 0.3), "BastideDrape garde sa hauteur de pose")
+	# Aucune pierre n'est étirée : sous le plancher, les pierres d'assise restent au
+	# ras du sol ; devant, chaque marche ne dépasse le sol que de sa hauteur.
+	var mesh := r.mesh as ArrayMesh
+	var post_stone_ok := true
+	var bad := Vector3.ZERO
+	for s in mesh.get_surface_count():
+		if mesh.surface_get_name(s) != String(BastideTerraceMesher.ROLE_STONE):
+			continue
+		var v: PackedVector3Array = BastideDrape.surface_arrays(mesh, s)[Mesh.ARRAY_VERTEX]
+		for p in v:
+			if p.x < 11.5 and p.y - float(slope.call(p.x, p.z)) > 0.3:
+				post_stone_ok = false
+				bad = p
+	check(post_stone_ok, "les pierres d'assise sous le plancher restent des pierres posées au sol %s" % bad)
 
 
 func _test_terrace_neighbours() -> void:

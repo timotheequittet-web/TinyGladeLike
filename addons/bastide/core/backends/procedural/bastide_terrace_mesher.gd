@@ -14,6 +14,12 @@ extends RefCounted
 ## décalés, poteaux en nombre entier (1,8 m au plus entre deux), marches de hauteur
 ## égale. Les marches sont déclarées comme une « porte » : un chemin qui arrive
 ## près d'elles les rejoint tout seul.
+##
+## Sur le relief (`ground` fourni) : le plancher reste d'aplomb à la hauteur de pose,
+## mais tout ce qui touche le sol (pierres d'assise, pierre de seuil, marches) est
+## posé sur le sol réel : les poteaux de bois descendent jusqu'à leur pierre, et
+## quand le plancher est haut, de vraies marches de pierre mènent à la pierre de
+## seuil, au lieu d'une pierre étirée en colonne.
 
 const ROLE_STONE := BastideGardenMesher.ROLE_STONE
 const ROLE_WOOD := BastideGardenMesher.ROLE_WOOD
@@ -22,6 +28,11 @@ const ROLE_PAINT := BastideGardenMesher.ROLE_PAINT
 const BOARD := 0.04
 const POST_SPACING := 1.8
 const RAIL_HEIGHT := 0.78
+## Marches de pierre devant un engawa haut : giron et contremarche maximale.
+const STONE_RUN := 0.3
+const STONE_RISE := 0.24
+## Au-delà (pente plus raide que l'escalier), les dernières marches sont plus hautes.
+const MAX_STONE_STEPS := 8
 
 
 ## Plan d'une terrasse (aucune géométrie) : {rect, house_side, entry, engawa, height,
@@ -58,8 +69,12 @@ static func plan(points: PackedVector3Array, gs: BastideGardenStyle, ctx: Bastid
 	return out
 
 
+## `ground` (facultatif) : (x, z) du repère local → hauteur du sol (comme
+## BastideDrape) ; `min_lift` : hauteur de pose minimale (engawa aligné sur sa maison).
+## Avec `ground`, la terrasse calcule elle-même sa hauteur de pose (stats
+## « rigid_lift ») et BastideDrape ne fait plus que la monter d'un bloc.
 static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ctx: BastideGardenContext,
-		with_collision := true, entry := -1, height := 0.0) -> BastideBuildResult:
+		with_collision := true, entry := -1, height := 0.0, ground := Callable(), min_lift := -INF) -> BastideBuildResult:
 	var result := BastideBuildResult.new()
 	var gs := style.get_garden_style()
 	var pl := plan(points, gs, ctx, entry, height)
@@ -82,16 +97,35 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	var top := h
 	var under := top - BOARD
 
-	# --- Ombre sous le plancher -------------------------------------------------
-	var shade := gs.pebble_color.darkened(0.55)
-	shade.a = 0.5
-	mb.add_quad(ROLE_GRAVEL, at.call(0.08, 0.08, 0.012), at.call(l0 - 0.08, 0.08, 0.012), at.call(l0 - 0.08, l3 - 0.08, 0.012),
-			at.call(0.08, l3 - 0.08, 0.012), Vector3.UP, shade, shade, shade, shade)
-
-	# --- Poteaux sur pierres, poutres ------------------------------------------------
+	# --- Pose sur le relief -------------------------------------------------------------
 	var inset := 0.15
 	var us := _stations(l0, inset, POST_SPACING)
 	var vs := _stations(l3, inset, POST_SPACING)
+	var grounded := ground.is_valid()
+	var lift := 0.0
+	if grounded:
+		# Comme BastideDrape (RIGID) : sur le point le plus haut de l'assise.
+		lift = min_lift
+		for c in rect:
+			lift = maxf(lift, float(ground.call(c.x, c.z)))
+		for u: float in us:
+			for v: float in vs:
+				var q: Vector3 = at.call(u, v, 0.0)
+				lift = maxf(lift, float(ground.call(q.x, q.z)))
+	# Hauteur du sol sous un point, dans le repère d'avant la pose (0 sans relief).
+	var gy := func(q: Vector3) -> float: return float(ground.call(q.x, q.z)) - lift if grounded else 0.0
+
+	# --- Ombre sous le plancher -------------------------------------------------
+	var shade := gs.pebble_color.darkened(0.55)
+	shade.a = 0.5
+	var sq: Array = []
+	for uv: Vector2 in [Vector2(0.08, 0.08), Vector2(l0 - 0.08, 0.08), Vector2(l0 - 0.08, l3 - 0.08), Vector2(0.08, l3 - 0.08)]:
+		var q: Vector3 = at.call(uv.x, uv.y, 0.012)
+		q.y += gy.call(q)
+		sq.append(q)
+	mb.add_quad(ROLE_GRAVEL, sq[0], sq[1], sq[2], sq[3], Vector3.UP, shade, shade, shade, shade)
+
+	# --- Poteaux sur pierres, poutres ------------------------------------------------
 	var beam_h := 0.15
 	var post_top := under - beam_h
 	var posts := 0
@@ -104,10 +138,19 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 			var v: float = vs[vi]
 			var k := BastideRng.combine(seed, ui * 97 + vi)
 			var p: Vector3 = at.call(u, v, 0.0)
-			BastideGardenMesher.slab(mb, p, 0.16, 0.08, BastideGardenMesher.h(k, 1) * TAU, k,
-					BastideGardenMesher.tint(stone, BastideGardenMesher.hs(k, 2) * 0.06), 6, 1.1)
+			# La pierre d'assise reste une pierre posée sur le sol ; c'est le poteau de
+			# bois qui descend jusqu'à elle, jamais la pierre qui s'étire en colonne.
+			var gp: float = gy.call(p)
+			BastideGardenMesher.slab(mb, p + Vector3(0, gp, 0), 0.16, 0.08, BastideGardenMesher.h(k, 1) * TAU, k,
+					BastideGardenMesher.tint(stone, BastideGardenMesher.hs(k, 2) * 0.06), 6, 1.1, -0.12)
 			var pc := BastideGardenMesher.tint(frame, BastideGardenMesher.hs(k, 3) * 0.05)
-			mb.add_block(ROLE_WOOD, _box(at, u - 0.055, u + 0.055, v - 0.055, v + 0.055, 0.06, post_top + 0.01), 0.0, 0.0, pc, pc.darkened(0.1))
+			mb.add_block(ROLE_WOOD, _box(at, u - 0.055, u + 0.055, v - 0.055, v + 0.055, gp + 0.06, post_top + 0.01), 0.0, 0.0, pc, pc.darkened(0.1))
+			# Poteau haut : une traverse (nuki) à mi-hauteur le tient.
+			if post_top - gp > 1.1 and (ui == 0 or ui == us.size() - 1):
+				var ny := lerpf(gp, post_top, 0.45)
+				var va: float = vs[0] if vi == 0 else vs[vi - 1]
+				if vi > 0:
+					mb.add_block(ROLE_WOOD, _box(at, u - 0.035, u + 0.035, va, v, ny - 0.05, ny + 0.05), 0.0, 0.0, pc.darkened(0.05), pc.darkened(0.15))
 			posts += 1
 	# Poutres sur chaque file de poteaux, dans les deux sens.
 	var beam := frame.darkened(0.05)
@@ -161,13 +204,52 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 	var mid := (rect[esid] + rect[(esid + 1) % 4]) * 0.5
 	var sw: float = pl["step_width"]
 	if hside >= 0:
-		# Engawa : grande pierre de seuil, et parfois une paire de geta dessus.
+		# Engawa : grande pierre de seuil posée sur le sol, et parfois une paire de
+		# geta dessus. Plancher haut : de vraies marches de pierre (contremarches
+		# égales, STONE_RISE au plus) descendent jusqu'à elle.
 		var sk := BastideRng.key(seed, "kutsunugi")
-		var st_top := minf(0.22, h * 0.5)
-		var sp := mid + nrm * 0.46
-		BastideGardenMesher.slab(mb, sp, 0.36, st_top, atan2(sdir.z, sdir.x), sk, stone.lightened(0.05), 8, 1.65)
+		var st_h := minf(0.22, h * 0.5)
+		# Sol sous un rectangle (centre, demi-côtés) : [plus bas, plus haut].
+		var g_span := func(c: Vector3, hu: float, hv: float) -> Vector2:
+			var lo := INF
+			var hi := -INF
+			for q: Vector2 in [Vector2.ZERO, Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				var gq: float = gy.call(c + sdir * (q.x * hu) + nrm * (q.y * hv))
+				lo = minf(lo, gq)
+				hi = maxf(hi, gq)
+			return Vector2(lo, hi)
+		var n := 1
+		var gs_foot := Vector2.ZERO
+		var st_top := 0.0
+		for it in 3:
+			gs_foot = g_span.call(mid + nrm * ((n - 1) * STONE_RUN + 0.46), 0.6, 0.38)
+			# Le dessus de la pierre dépasse du sol partout, même sur une pente.
+			st_top = minf(maxf(gs_foot.x + st_h, gs_foot.y + 0.06), top - 0.08)
+			n = clampi(ceili((top - st_top) / STONE_RISE - 0.001), 1, MAX_STONE_STEPS + 1)
+		var g_foot := gs_foot.x
+		var rise := (top - st_top) / n
+		var half := minf(sw * 0.5, 0.65)
+		for k in range(1, n):
+			var d0 := (k - 1) * STONE_RUN - 0.03
+			var d1 := k * STONE_RUN
+			var yt := top - k * rise
+			var hw := half + BastideRng.signed_at(seed, "marche_l", k) * 0.03
+			var yb: float = (g_span.call(mid + nrm * ((d0 + d1) * 0.5), hw, (d1 - d0) * 0.5) as Vector2).x - 0.25
+			var sc := BastideGardenMesher.tint(stone, BastideRng.signed_at(seed, "marche_t", k) * 0.05)
+			var kk := _oriented(mid + nrm * ((d0 + d1) * 0.5), sdir, nrm, hw, (d1 - d0) * 0.5, yb, yt)
+			mb.add_block(ROLE_STONE, kk, 0.035, 0.01, sc, sc.darkened(0.12))
+			if with_collision:
+				result.add_box(kk)
+		var sp := mid + nrm * ((n - 1) * STONE_RUN + 0.46)
+		BastideGardenMesher.slab(mb, sp + Vector3(0, g_foot, 0), 0.36, maxf(st_top - g_foot, 0.03), atan2(sdir.z, sdir.x), sk,
+				stone.lightened(0.05), 8, 1.65, -0.08)
+		st_top = maxf(st_top, g_foot + 0.03)
+		if n > 1:
+			# Le chemin rejoint le pied des marches.
+			(pl["door"] as Dictionary)["pos"] = mid + nrm * (0.1 + (n - 1) * STONE_RUN)
+		result.stats["stone_steps"] = n - 1
 		if with_collision:
-			result.add_box(_oriented(sp, sdir, nrm, 0.55, 0.32, 0.0, st_top))
+			result.add_box(_oriented(sp, sdir, nrm, 0.55, 0.32, g_foot - 0.1, st_top))
 		if gs.terrace_details and BastideRng.unit(BastideRng.combine(sk, 7)) < 0.7:
 			for e in [-1.0, 1.0]:
 				var gp: Vector3 = sp + sdir * (e * 0.11 + BastideGardenMesher.hs(sk, 8) * 0.04)
@@ -176,10 +258,16 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 				var side := sdir.rotated(Vector3.UP, yaw)
 				_geta(mb, gp + Vector3(0, st_top, 0), fwd, side, gs)
 	else:
-		# Terrasse isolée : marches de bois entre deux limons.
+		# Terrasse isolée : marches de bois entre deux limons, jusqu'au sol réel.
 		var risers: int = pl["risers"]
 		var run := 0.28
-		var rise := h / risers
+		var g_foot := 0.0
+		if grounded:
+			for it in 3:
+				g_foot = gy.call(mid + nrm * ((risers - 1) * run + 0.14))
+				risers = maxi(2, roundi((h - g_foot) / 0.17))
+			(pl["door"] as Dictionary)["pos"] = mid + nrm * (run * (risers - 1) + 0.08)
+		var rise := (h - g_foot) / risers
 		for j in range(1, risers):
 			var y := h - j * rise
 			var a := (j - 1) * run - 0.02
@@ -193,24 +281,32 @@ static func build(points: PackedVector3Array, seed: int, style: BastideStyle, ct
 			var k := []
 			for t in [-0.035, 0.035]:
 				var q: Vector3 = c + sdir * t
-				k.append_array([q + Vector3(0, under + 0.01, 0), q + nrm * foot + Vector3(0, 0.1, 0),
-					q + nrm * (foot - 0.24) + Vector3(0, -0.02, 0), q + Vector3(0, under - 0.26, 0)])
+				k.append_array([q + Vector3(0, under + 0.01, 0), q + nrm * foot + Vector3(0, g_foot + 0.1, 0),
+					q + nrm * (foot - 0.24) + Vector3(0, g_foot - 0.02, 0), q + Vector3(0, under - 0.26, 0)])
 			mb.add_block(ROLE_WOOD, k, 0.0, 0.0, frame, frame.darkened(0.1))
 		# Une pierre plate au pied des marches.
 		var fk := BastideRng.key(seed, "step_foot")
-		BastideGardenMesher.slab(mb, mid + nrm * (foot + 0.32), 0.3, 0.06, atan2(sdir.z, sdir.x), fk, stone, 7, 1.6)
+		var fp := mid + nrm * (foot + 0.32)
+		BastideGardenMesher.slab(mb, fp + Vector3(0, gy.call(fp), 0), 0.3, 0.06, atan2(sdir.z, sdir.x), fk, stone, 7, 1.6)
 		if with_collision:
-			result.add_box(_oriented(mid + nrm * (foot * 0.5), sdir, nrm, sw * 0.5, foot * 0.5, 0.0, h * 0.5))
+			result.add_box(_oriented(mid + nrm * (foot * 0.5), sdir, nrm, sw * 0.5, foot * 0.5, g_foot, lerpf(g_foot, h, 0.5)))
 		if gs.terrace_railing and not on_water(rect, ctx):
 			_railing(mb, result, rect, at, l0, l3, hside, esid, sw, h, gs, seed, with_collision)
 
 	if with_collision:
-		result.add_box([rect[0], rect[1], rect[2], rect[3],
+		var low: Array = []
+		for c in rect:
+			low.append(c + Vector3(0, gy.call(c), 0))
+		result.add_box([low[0], low[1], low[2], low[3],
 			rect[0] + Vector3(0, top, 0), rect[1] + Vector3(0, top, 0), rect[2] + Vector3(0, top, 0), rect[3] + Vector3(0, top, 0)])
 	result.mesh = mb.commit(BastideGardenMesher.materials(style))
 	result.anchors = {"rect": rect, "doors": [pl["door"]], "engawa": hside >= 0, "bridge": int(pl["bridge_side"]) >= 0, "height": h}
+	var extra := result.stats
 	result.stats = {"triangles": mb.triangle_count, "boards": boards, "posts": posts, "engawa": hside >= 0,
 		"entry": esid, "bridge": int(pl["bridge_side"]) >= 0, "length": snappedf(maxf(l0, l3), 0.01), "depth": snappedf(minf(l0, l3), 0.01)}
+	result.stats.merge(extra)
+	if grounded:
+		result.stats["rigid_lift"] = lift
 	return result
 
 

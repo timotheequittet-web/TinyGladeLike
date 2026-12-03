@@ -13,6 +13,10 @@ var seed := 0
 var height := 0.0
 ## Voisinage (facultatif) : le mur s'ouvre là où un de ses chemins le traverse.
 var context: BastideGardenContext
+## Relief (facultatif) : un muret bas s'y pose en paliers horizontaux (redans) au
+## lieu d'onduler. `ground_xf` : repère local du mur → monde.
+var ground: BastideHeightField
+var ground_xf := Transform3D.IDENTITY
 
 
 static func from_points(p_points: PackedVector3Array, p_closed: bool, p_seed: int, p_height := 0.0) -> BastideWallSpec:

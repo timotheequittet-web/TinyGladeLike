@@ -193,11 +193,28 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 		if turns[i] > 0.0:
 			layout.corners.append({"pos": pts[i], "s": cum[i], "angle_deg": rad_to_deg(turns[i]), "pillar": k == EndKind.PILLAR, "dir": d})
 
+	# --- Redans : sur un relief, le muret bas se coupe en paliers horizontaux ---
+	if spec.ground != null and not layout.castle and not (layout.height >= STEP_MAX_HEIGHT
+			and gate_kind != BastideWallStyle.GateKind.ROOFED):
+		layout.stepped = true
+		var avoid: Array[Vector2] = []
+		for i in breaks:
+			avoid.append(Vector2(cum[i] - STEP_KEEP_OUT, cum[i] + STEP_KEEP_OUT))
+		for o in cut_spans:
+			avoid.append(Vector2(o.x - STEP_KEEP_OUT, o.y + STEP_KEEP_OUT))
+		var gh := func(sv: float) -> float:
+			var w := spec.ground_xf * _pos_at(pts, cum, closed, sv)
+			return spec.ground.height(w.x, w.z)
+		layout.step_cuts = step_cuts(layout.length, gh, avoid)
+
 	# --- Tronçons ----------------------------------------------------------
 	for bi in breaks.size() - 1:
 		var a: int = breaks[bi]
 		var b: int = breaks[bi + 1]
+		var pieces: Array = []
 		for piece: Array in _cut(cum[a], cum[b], kind_of.call(a), kind_of.call(b), cut_spans, gate_end):
+			pieces.append_array(_split_steps(piece, layout.step_cuts))
+		for piece: Array in pieces:
 			var ka: int = piece[2]
 			var kb: int = piece[3]
 			var sa: float = piece[0] + (trim if ka == EndKind.PILLAR else 0.0)
@@ -217,6 +234,90 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 
 	_courses_and_stones(layout, spec, ws)
 	return layout
+
+
+## Paliers d'un muret posé sur le relief.
+## Dénivelé toléré sous un même palier (m) : au-delà, on fait un redan.
+const STEP_TOL := 0.35
+## Longueur minimale d'un palier (m).
+const STEP_MIN := 3.0
+## Pas de redan près des angles, piliers et portails (m) : le portail garde un bout de mur plat de chaque côté.
+const STEP_KEEP_OUT := 1.5
+## Jour entre deux paliers : le bout du palier haut le cache, et chaque sommet
+## reste sans ambiguïté rattaché à son palier au moment de la pose.
+const STEP_GAP := 0.02
+## Au-delà, c'est un rempart (tours, portes fortifiées) : il garde l'ancienne pose.
+const STEP_MAX_HEIGHT := 6.0
+
+
+## Abscisses des redans : on avance le long du mur tant que le sol reste dans
+## STEP_TOL ; sinon on coupe au dernier endroit permis. `ground` : s → hauteur du sol.
+static func step_cuts(length: float, ground: Callable, avoid: Array[Vector2]) -> PackedFloat32Array:
+	var cuts := PackedFloat32Array()
+	var dx := 0.25
+	var n := ceili(length / dx)
+	var hs := PackedFloat32Array()
+	for k in n + 1:
+		hs.append(float(ground.call(minf(k * dx, length))))
+	var allowed := func(sv: float) -> bool:
+		for o in avoid:
+			if sv > o.x and sv < o.y:
+				return false
+		return true
+	var start := 0.0
+	var lo := hs[0]
+	var hi := hs[0]
+	for k in range(1, n + 1):
+		var sv := minf(k * dx, length)
+		lo = minf(lo, hs[k])
+		hi = maxf(hi, hs[k])
+		if hi - lo <= STEP_TOL or sv - start < STEP_MIN:
+			continue
+		# Dernier endroit permis avant ce point, assez loin du redan précédent.
+		var c := -1.0
+		var j := k - 1
+		while j > 0 and j * dx - start >= STEP_MIN * 0.5:
+			if allowed.call(j * dx):
+				c = j * dx
+				break
+			j -= 1
+		if c < 0.0:
+			continue
+		cuts.append(c)
+		start = c
+		lo = INF
+		hi = -INF
+		for q in range(j, k + 1):
+			lo = minf(lo, hs[q])
+			hi = maxf(hi, hs[q])
+	# Le dernier palier ne doit pas être un moignon.
+	if cuts.size() > 0 and length - cuts[cuts.size() - 1] < STEP_MIN:
+		cuts.remove_at(cuts.size() - 1)
+	return cuts
+
+
+## Coupe un morceau de tronçon [début, fin, genres, portails] aux redans qu'il contient.
+static func _split_steps(piece: Array, cuts: PackedFloat32Array) -> Array:
+	var out: Array = []
+	var cur := piece.duplicate()
+	for c in cuts:
+		if c <= float(cur[0]) + 0.3 or c >= float(cur[1]) - 0.3:
+			continue
+		out.append([cur[0], c - STEP_GAP * 0.5, cur[2], EndKind.OPEN, cur[4], false])
+		cur = [c + STEP_GAP * 0.5, cur[1], EndKind.OPEN, cur[3], false, cur[5]]
+	out.append(cur)
+	return out
+
+
+## Palier d'une abscisse : nombre de redans avant elle (une boucle revient au premier).
+static func step_of(layout: BastideWallLayout, sv: float) -> int:
+	var k := 0
+	for c in layout.step_cuts:
+		if sv > c:
+			k += 1
+	if layout.closed and layout.step_cuts.size() > 0:
+		k = k % layout.step_cuts.size()
+	return k
 
 
 ## Découpe l'intervalle [x0, x1] d'un tronçon par les ouvertures (portails).

@@ -223,7 +223,37 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 	}
 	if not zones.is_empty():
 		result.anchors["rigid_zones"] = zones
+	if layout.stepped:
+		result.anchors["steps"] = _steps_anchor(layout)
 	return result
+
+
+## Paliers du muret pour la pose sur le relief (BastideDrape) : les stations de
+## chaque tronçon avec leur palier, et les points du sol à garder sous le pied
+## (portails, piliers). Chaque palier sera posé à une seule hauteur.
+static func _steps_anchor(layout: BastideWallLayout) -> Dictionary:
+	var stations := PackedVector3Array()
+	var group := PackedInt32Array()
+	var probes := PackedVector3Array()
+	var probe_group := PackedInt32Array()
+	for run in layout.runs:
+		var gi := BastideWallGenerator.step_of(layout, (run.s0 + run.s1) * 0.5)
+		for i in run.s.size():
+			stations.append(run.pos[i])
+			group.append(gi)
+			for side in [-1.0, 1.0]:
+				probes.append(run.pos[i] + run.off[i] * layout.half_base * side)
+				probe_group.append(gi)
+	for g: Dictionary in layout.gates:
+		var gi := BastideWallGenerator.step_of(layout, (float(g.s0) + float(g.s1)) * 0.5)
+		for p: Vector3 in [g.a, g.b, ((g.a as Vector3) + (g.b as Vector3)) * 0.5]:
+			probes.append(p)
+			probe_group.append(gi)
+	for pl: Dictionary in layout.pillars:
+		probes.append(pl.pos)
+		probe_group.append(BastideWallGenerator.step_of(layout, float(pl.s)))
+	return {"stations": stations, "group": group, "probes": probes, "probe_group": probe_group,
+		"count": maxi(layout.step_cuts.size() + (0 if layout.closed else 1), 1)}
 
 
 ## Petit toit de tuiles rondes à deux pentes le long d'un tronçon : côtes en

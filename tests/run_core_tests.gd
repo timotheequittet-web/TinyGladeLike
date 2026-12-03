@@ -69,6 +69,7 @@ func _init() -> void:
 	_test_kit_trees()
 	_test_forest()
 	_test_terrain()
+	_test_wall_steps()
 	_test_silhouettes()
 	# Jardins d'eau.
 	_test_pond_shape()
@@ -1362,6 +1363,52 @@ func _box_result(x0: float, x1: float) -> BastideBuildResult:
 	r.mesh = st.commit()
 	r.collision_faces = PackedVector3Array([c[0], c[1], c[5]])
 	return r
+
+
+func _test_wall_steps() -> void:
+	print("Muret en paliers sur une pente")
+	var flat := BastideWallGenerator.step_cuts(20.0, func(_s: float) -> float: return 0.0, [] as Array[Vector2])
+	check(flat.is_empty(), "redans : aucun sur un sol plat")
+	var cuts := BastideWallGenerator.step_cuts(20.0, func(sv: float) -> float: return 0.12 * sv, [] as Array[Vector2])
+	var spaced := cuts.size() >= 3
+	for i in cuts.size():
+		var prev := 0.0 if i == 0 else cuts[i - 1]
+		spaced = spaced and cuts[i] - prev >= BastideWallGenerator.STEP_MIN * 0.5 - 1e-3
+	check(spaced, "redans : un palier tous les quelques mètres sur une pente (%d)" % cuts.size())
+	# Un muret japonais droit sur une pente de 12 % : chaque palier a un sommet horizontal.
+	var f := BastideHeightField.flat(Vector2(-20, -20), 1.0, 41, 41)
+	for j in 41:
+		for i in 41:
+			f.set_at(i, j, 0.12 * (i - 20))
+	var st: BastideStyle = load("res://addons/bastide/styles/presets/japanese_wood.tres")
+	var spec := BastideWallSpec.from_points(PackedVector3Array([Vector3(-8, 0, 0), Vector3(8, 0, 0)]), false, 3, 1.3)
+	spec.ground = f
+	var layout := BastideWallGenerator.generate(spec, st)
+	check(layout.stepped and layout.step_cuts.size() >= 3, "redans : le muret se coupe en paliers (%d)" % layout.step_cuts.size())
+	var res := BastideWallMesher.build(layout, st, false)
+	BastideDrape.apply(res, f, Transform3D.IDENTITY, BastideDrape.Mode.FOLLOW)
+	# Faîte du petit toit : le point le plus haut de chaque tranche de 0,5 m est
+	# à la même hauteur sur tout un palier (rien ne suit la pente).
+	var bins := {}
+	for s in res.mesh.get_surface_count():
+		for v: Vector3 in BastideDrape.surface_arrays(res.mesh, s)[Mesh.ARRAY_VERTEX]:
+			var bi := floori((v.x + 8.0) / 0.5)
+			bins[bi] = maxf(bins.get(bi, -INF), v.y)
+	var by_step := {}
+	for bi: int in bins:
+		var c := (bi + 0.5) * 0.5
+		var near_cut := false
+		for cut in layout.step_cuts:
+			near_cut = near_cut or absf(c - cut) < 0.6
+		if near_cut or c < 0.6 or c > 15.4:
+			continue
+		var k := BastideWallGenerator.step_of(layout, c)
+		var r: Array = by_step.get(k, [INF, -INF])
+		by_step[k] = [minf(r[0], bins[bi]), maxf(r[1], bins[bi])]
+	var level := by_step.size() >= 3
+	for k in by_step:
+		level = level and by_step[k][1] - by_step[k][0] < 0.02
+	check(level, "redans : faîte horizontal sur chaque palier")
 
 
 func _test_terrain() -> void:

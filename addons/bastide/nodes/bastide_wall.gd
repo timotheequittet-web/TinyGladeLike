@@ -56,6 +56,10 @@ func _make_job() -> Callable:
 	var spec := build_spec()
 	if open_for_paths:
 		spec.context = gather_context()
+	# Le relief sous le mur : un muret bas s'y pose en paliers horizontaux.
+	if is_inside_tree() and terrain_mode() == BastideDrape.Mode.FOLLOW:
+		spec.ground = _drape_field()
+		spec.ground_xf = Transform3D(global_transform.basis.orthonormalized(), global_transform.origin)
 	var st := get_effective_style()
 	var with_collision := generate_collision
 	return func() -> BastideBuildResult: return compute(spec, st, with_collision)

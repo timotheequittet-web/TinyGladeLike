@@ -97,6 +97,9 @@ var cap_tan := 0.5
 ## en éventail (très évasé au pied, presque droit en haut) jusqu'à `stone_top`, puis
 ## mur blanc enduit (dobei) mince à petit toit de tuiles.
 var castle := false
+## Muret posé en paliers horizontaux sur le relief (voir BastideWallGenerator.step_cuts).
+var stepped := false
+var step_cuts := PackedFloat32Array()
 var stone_top := INF
 var dobei_half := 0.3
 ## Facteur de taille des pierres (1 = celles du style).

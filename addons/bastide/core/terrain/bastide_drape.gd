@@ -125,7 +125,7 @@ static func _zones(src: Array, field: BastideHeightField, xf: Transform3D) -> Ar
 ## retrouver vite le palier d'un sommet.
 const STEP_CELL := 2.0
 ## Profondeur du pied d'un palier sous le point le plus bas de son sol (m).
-const STEP_FOOT := 0.5
+const STEP_FOOT := 1.0
 ## Bas des assises d'un mur généré à plat (BastideWallLayout.footing).
 const FOOTING_LOW := -0.25
 

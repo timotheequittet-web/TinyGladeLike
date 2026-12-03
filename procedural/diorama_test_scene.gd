@@ -91,6 +91,8 @@ func _run() -> void:
 	for id in site.ids():
 		var n := site.node_of(id)
 		print("  ", id, " ", site.get_record(id).get("kind"), " ", n.last_stats if n else {})
+	if OS.get_environment("PROBE_CLIP") != "":
+		probe_clipping(site)
 	if explore:
 		cam.set_process(true)
 		cam.look_at_from_position(Vector3(14, g + 14, 22), Vector3(0, g + 2, -2))
@@ -118,3 +120,56 @@ func _run() -> void:
 		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(v2[3] + ".png"))
 		print("capture ", v2[3])
 	quit()
+
+
+## PROBE_CLIP=1 : ce qui entre dans le corps des maisons (murs jusqu'à l'égout) :
+## sommets des autres structures et instances (arbres, plantes) dans l'emprise.
+static func probe_clipping(site: BastideBuildSite) -> void:
+	for hid in site.ids():
+		var rec: Dictionary = site.get_record(hid)
+		if rec.get("kind") != "house":
+			continue
+		var house := site.node_of(hid) as BastideBuilding
+		var outline := PackedVector2Array()
+		for p: Vector3 in rec["points"]:
+			outline.append(Vector2(p.x, p.z))
+		var shrunk := Geometry2D.offset_polygon(outline, -0.2)
+		if shrunk.is_empty():
+			continue
+		var inner: PackedVector2Array = shrunk[0]
+		var floors := maxi(int(rec.get("floors", 1)), 1)
+		var y0 := house.global_position.y + float(house.last_stats.get("terrain_lift", 0.0))
+		var y1 := y0 + floors * 2.7
+		for oid in site.ids():
+			if oid == hid:
+				continue
+			var other := site.node_of(oid)
+			if other == null:
+				continue
+			var hits := 0
+			var where := Vector3.ZERO
+			for mi: MeshInstance3D in other.find_children("*", "MeshInstance3D", true, false):
+				if mi.mesh == null or not mi.visible:
+					continue
+				for si in mi.mesh.get_surface_count():
+					var arr := mi.mesh.surface_get_arrays(si)
+					for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
+						var w := mi.global_transform * v
+						if w.y > y0 + 0.3 and w.y < y1 and Geometry2D.is_point_in_polygon(Vector2(w.x, w.z), inner):
+							hits += 1
+							where = w
+			for mm: MultiMeshInstance3D in other.find_children("*", "MultiMeshInstance3D", true, false):
+				if mm.multimesh == null or mm.multimesh.mesh == null:
+					continue
+				var aabb := mm.multimesh.mesh.get_aabb()
+				for i in mm.multimesh.instance_count:
+					var t := mm.global_transform * mm.multimesh.get_instance_transform(i)
+					for k in 8:
+						var w := t * aabb.get_endpoint(k)
+						if w.y > y0 + 0.3 and w.y < y1 and Geometry2D.is_point_in_polygon(Vector2(w.x, w.z), inner):
+							hits += 1
+							where = w
+			if hits > 0:
+				print("PROBE maison %d (%s) : %d point(s) de %d %s dedans, ex. %s" % [hid, rec.get("_volume", ""), hits,
+					oid, site.get_record(oid).get("kind"), where])
+	print("PROBE fin")

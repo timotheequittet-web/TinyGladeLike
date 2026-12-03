@@ -140,7 +140,9 @@ func apply(p: int, announce := true) -> void:
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_2X, Viewport.MSAA_4X][int(q["msaa"])]
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q["fxaa"] else Viewport.SCREEN_SPACE_AA_DISABLED
 	# Les distances de détail automatiques des maillages suivent le niveau.
-	vp.mesh_lod_threshold = 1.0 / float(q["detail"])
+	# (Seuil en pixels d'écart : 1 gardait des maisons pleines jusqu'au loin ; 2 ne
+	# se voit pas et divise les triangles des rues.)
+	vp.mesh_lod_threshold = 2.0 / float(q["detail"])
 	RenderingServer.directional_shadow_atlas_set_size(int(q["shadow_size"]), true)
 	# Occlusion ambiante : demi-résolution sauf en Ultra.
 	var ultra := preset == Preset.ULTRA

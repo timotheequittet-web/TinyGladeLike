@@ -299,12 +299,21 @@ func _eye() -> Vector3:
 	return global_position + Vector3(0, 20, 0)
 
 
+## Centre de l'herbe : vers le point regardé, mais jamais à plus d'un demi-rayon
+## de la caméra. Centrée sur la cible seule, l'herbe manquait au pied de la caméra
+## dès qu'on reculait (on ne la voyait que « là où on regarde »).
 func _center() -> Vector3:
-	if camera is BastideOrbitCamera:
-		return (camera as BastideOrbitCamera).target
-	if camera:
-		return camera.global_position
-	return global_position
+	if camera == null:
+		return global_position
+	var eye := camera.global_position
+	var look := (camera as BastideOrbitCamera).target if camera is BastideOrbitCamera \
+			else eye - camera.global_transform.basis.z * near_radius
+	var flat := Vector2(look.x - eye.x, look.z - eye.z)
+	var lim := near_radius * radius_scale * 0.5
+	if flat.length() <= lim:
+		return look
+	flat = flat.normalized() * lim
+	return Vector3(eye.x + flat.x, look.y, eye.z + flat.y)
 
 
 func _place(tiles: Array[MeshInstance3D], offsets: Array[Vector2], cell: Vector2i, size: float) -> void:

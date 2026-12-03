@@ -89,7 +89,7 @@ static func plan(seed: int, opts := {}) -> Dictionary:
 		used_alleys.append(a)
 		var ap: Array = [_xyz(_at(p, a, _ring_r(p, 0, a) + 16.0))]
 		ap.append_array(_climb(p, a, n_rings - 1, ALLEY_W, stairs))
-		ap.append(_xyz(_at(p, a, _ring_r(p, n_rings, a) + 1.5)))
+		ap.append(_xyz(_at(p, a, _ring_r(p, n_rings, a) + 4.0)))   # au pied du sommet, hors de la pente du mur
 		recs.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": ALLEY_W, "points": ap})
 		_corridors(ap, ALLEY_W, stairs)
 
@@ -426,7 +426,9 @@ static func _summit(p: Dictionary, y: float, style: String, next_seed: Callable)
 		out.append({"kind": "house", "seed": next_seed.call(), "style": style, "floors": 2, "shape": 1, "door": 0,
 			"points": rect.call(s * 27.0, hall_z + 6.0, 7.0, 11.0)})
 	# Cour pavée entre la grande rue et la salle.
-	var court: Array = [_xyz(mid + fwd * (hall_z + 10.0)), _xyz(mid + fwd * maxf(depth * 0.5 - 4.0, hall_z + 12.0))]
+	# Elle s'arrête bien avant le bord : large de 20 m, ses coins passaient par-dessus
+	# le mur courbe du sommet et coulaient sur la pente à côté de l'escalier.
+	var court: Array = [_xyz(mid + fwd * (hall_z + 10.0)), _xyz(mid + fwd * maxf(depth * 0.5 - 10.0, hall_z + 12.0))]
 	out.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": 20.0, "points": court})
 	# Allée devant les ailes, qui rejoint la cour.
 	var wz := hall_z + 6.0 + 11.0 + 2.2

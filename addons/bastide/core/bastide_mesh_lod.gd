@@ -54,7 +54,14 @@ static func apply(result: BastideBuildResult, want_far := false) -> bool:
 	if want_far:
 		result.anchors[FAR] = _far_arrays(im, cpu, mesh)
 	if result.mesh_shadow:
-		result.set_meta(SHADOW, _shadow_arrays(im, cpu))
+		var sa := _shadow_arrays(im, cpu, result.shadow_share)
+		if not sa.is_empty():
+			# Ses propres niveaux de détail : sans eux, chaque maison proche envoie tous
+			# ses triangles dans chacune des quatre cascades d'ombre.
+			var sim := ImporterMesh.new()
+			sim.add_surface(Mesh.PRIMITIVE_TRIANGLES, sa)
+			sim.generate_lods(25.0, 60.0, [])
+			result.set_meta(SHADOW, sim)
 	# Le maillage final se crée sur le thread principal (finish) : le créer ici
 	# touche au serveur de rendu depuis un autre thread.
 	result.set_meta(PENDING, im)
@@ -166,11 +173,11 @@ static func finish(result: BastideBuildResult) -> void:
 		out.custom_aabb = result.mesh.custom_aabb
 	result.mesh = out
 	if result.has_meta(SHADOW):
-		var sa: Array = result.get_meta(SHADOW)
+		var sim: ImporterMesh = result.get_meta(SHADOW)
 		result.remove_meta(SHADOW)
-		if not sa.is_empty():
-			var sm := ArrayMesh.new()
-			sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sa)
+		var sm := sim.get_mesh()
+		if sm:
+			sm.custom_aabb = out.custom_aabb
 			result.shadow_mesh = sm
 
 
@@ -179,8 +186,9 @@ const SHADOW := &"bastide_shadow_arrays"
 
 ## Ombre : toutes les surfaces en une seule (positions seules) : un appel de dessin
 ## par passe d'ombre au lieu d'un par matériau.
-static func _shadow_arrays(im: ImporterMesh, cpu: Array) -> Array:
+static func _shadow_arrays(im: ImporterMesh, cpu: Array, share := 1.0) -> Array:
 	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
 	var idx := PackedInt32Array()
 	for s in im.get_surface_count():
 		var src: Array = cpu[s]
@@ -188,8 +196,20 @@ static func _shadow_arrays(im: ImporterMesh, cpu: Array) -> Array:
 		# Tous les triangles : une ombre simplifiée laisserait passer le soleil par
 		# des trous (dans les intérieurs) ; le gain est dans le nombre d'appels.
 		var ix := full
+		if share < 1.0:
+			for l in im.get_surface_lod_count(s):
+				ix = im.get_surface_lod_indices(s, l)
+				if ix.size() <= int(full.size() * share):
+					break
 		var base := verts.size()
 		verts.append_array(src[Mesh.ARRAY_VERTEX])
+		if src[Mesh.ARRAY_NORMAL] != null and (src[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == (src[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+			normals.append_array(src[Mesh.ARRAY_NORMAL])
+		else:
+			var fill := PackedVector3Array()
+			fill.resize((src[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+			fill.fill(Vector3.UP)
+			normals.append_array(fill)
 		var sh := PackedInt32Array(ix)
 		for i in sh.size():
 			sh[i] += base
@@ -199,5 +219,6 @@ static func _shadow_arrays(im: ImporterMesh, cpu: Array) -> Array:
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
 	arr[Mesh.ARRAY_INDEX] = idx
 	return arr

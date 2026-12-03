@@ -139,6 +139,10 @@ func _run() -> void:
 		_check_layout(site)
 		quit()
 		return
+	if OS.has_environment("STAIRS"):
+		await _stair_views(site, cam, out_dir)
+		quit()
+		return
 	print("sol g = ", g)
 	for id in site.ids():
 		var n := site.node_of(id) as Node3D
@@ -305,7 +309,12 @@ func _run() -> void:
 			var calls := func() -> int:
 				return RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME) \
 					+ RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)
+			var tris := func() -> int:
+				return RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME) \
+					+ RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)
 			var total: int = calls.call()
+			var total_t: int = tris.call()
+			print("  triangles : %d k (dont ombres %d k)" % [total_t / 1000, RenderingServer.viewport_get_render_info(vp_rid, RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW, RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME) / 1000])
 			var groups: Array = []
 			for ch in scene.get_children():
 				if ch is Node3D and ch != site:
@@ -328,7 +337,7 @@ func _run() -> void:
 					nd.visible = false
 				for f in 2:
 					await process_frame
-				print("  appels sans %s : -%d" % [gr[0], total - int(calls.call())])
+				print("  appels sans %s : -%d, triangles -%d k" % [gr[0], total - int(calls.call()), (total_t - int(tris.call())) / 1000])
 				for nd: Node3D in gr[1]:
 					nd.visible = true
 			for f in 2:
@@ -827,6 +836,7 @@ func _check_layout(site: BastideBuildSite) -> void:
 	var houses: Array = []   # [id, PackedVector2Array]
 	var stairs: Array = []   # [id palier, PackedVector2Array]
 	var paths: Array = []    # [id, PackedVector2Array centre, largeur]
+	var walls: Array = []    # contours des paliers
 	for id in site.ids():
 		var r: Dictionary = site.get_record(id)
 		var nd := site.node_of(id)
@@ -840,14 +850,59 @@ func _check_layout(site: BastideBuildSite) -> void:
 			"path":
 				paths.append([id, poly, float(r.get("width", 1.5))])
 			"plateau":
+				walls.append(poly)
 				if nd:
 					for st: Dictionary in nd.last_anchors.get("stair_list", []):
 						var x: Vector2 = st["x"]
 						var n: Vector2 = st["n"]
 						var t := Vector2(-n.y, n.x) * (float(st["hw"]) + BastidePlateauShape.GUARD_THICK)
 						var lo := x - n * BastidePlateauShape.INNER
-						var hi := x + n * (int(st["count"]) * BastidePlateauShape.RUN + 0.3)
+						var hi := x + n * (BastidePlateauShape._offset(int(st["count"]), int(st["count"]), float(st["hw"])) + 0.3)
 						stairs.append([id, PackedVector2Array([lo - t, lo + t, hi + t, hi - t]), st])
+	# Chemins qui passent sur un mur de palier ailleurs que par un escalier (leurs
+	# bords coulent sur la pente du relief : « rochers » et vides à côté des marches).
+	var over_wall := 0
+	for pa: Array in paths:
+		var pts: PackedVector2Array = pa[1]
+		var hwp := float(pa[2]) * 0.5
+		var hits := 0
+		for i in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var L := a.distance_to(b)
+			if L < 0.01:
+				continue
+			var dir := (b - a) / L
+			var side := Vector2(-dir.y, dir.x)
+			var steps := int(L)
+			for kk in steps + 1:
+				for off in [-hwp, hwp]:
+					var q: Vector2 = a + dir * (L * kk / maxf(steps, 1)) + side * off
+					var near_wall := false
+					for w: PackedVector2Array in walls:
+						for j in w.size():
+							if Geometry2D.get_closest_point_to_segment(q, w[j], w[(j + 1) % w.size()]).distance_to(q) < 0.6:
+								near_wall = true
+								break
+						if near_wall:
+							break
+					if not near_wall:
+						continue
+					var in_stair := false
+					for st: Array in stairs:
+						var sp: PackedVector2Array = st[1]
+						var grown := Geometry2D.offset_polygon(sp, 1.0)
+						if not grown.is_empty() and Geometry2D.is_point_in_polygon(q, grown[0]):
+							in_stair = true
+							break
+					if not in_stair:
+						hits += 1
+						if hits == 1:
+							print("  premier point : %s (segment %d)" % [q, i])
+		if hits > 0:
+			over_wall += 1
+			print("CHECK chemin %d (largeur %.1f) passe sur un mur sans escalier : %d points, vers %s" % [pa[0], pa[2], hits, pts[0]])
+	print("CHECK chemins sur un mur sans escalier : %d" % over_wall)
 	var bad_stair := 0
 	for st: Array in stairs:
 		for h: Array in houses:
@@ -902,3 +957,61 @@ func _check_layout(site: BastideBuildSite) -> void:
 	print("CHECK portes à plus d'1,5 m d'un chemin : %d" % far_door)
 	print("CHECK bilan : %d maisons, %d escaliers ; escalier dans une maison : %d, maisons qui se chevauchent : %d, chemins dans une maison : %d" \
 		% [houses.size(), stairs.size(), bad_stair, bad_house, bad_path])
+
+
+
+## Une vue par escalier de palier : d'en bas (comme en promenade) et d'en haut, pour
+## repérer à l'œil les raccords ratés (marches sous le palier, rochers, vides).
+func _stair_views(site: BastideBuildSite, cam: Camera3D, out_dir: String) -> void:
+	var terrain := get_root().find_children("*", "BastideTerrain", true, false)
+	var field: BastideHeightField = (terrain[0] as BastideTerrain).field if not terrain.is_empty() else null
+	var k := 0
+	for id in site.ids():
+		var r: Dictionary = site.get_record(id)
+		var nd := site.node_of(id)
+		if r.get("kind") != "plateau" or nd == null:
+			continue
+		var level := float(r.get("level", 0.0))
+		for st: Dictionary in nd.last_anchors.get("stair_list", []):
+			var x: Vector2 = st["x"]
+			var n: Vector2 = st["n"]
+			var run := int(st["count"]) * BastidePlateauShape.RUN
+			var g := float(st["ground"])
+			var up := field.height(x.x - n.x * 3.0, x.y - n.y * 3.0) if field else level
+			var low := field.height(x.x + n.x * (run + 2.0), x.y + n.y * (run + 2.0)) if field else g
+			print("escalier %d (palier %d) : haut %.2f, sol au-dessus %.2f, bas %.2f, sol au pied %.2f, %d marches" % [k, id, level, up, g, low, int(st["count"])])
+			if OS.has_environment("STAIR_ONLY") and not str(k) in OS.get_environment("STAIR_ONLY").split(","):
+				k += 1
+				continue
+			var tt := Vector2(-n.y, n.x)
+			if OS.has_environment("STAIR_WHO"):
+				for side in [-1.0, 1.0]:
+					for dn in [-1.5, 0.5, 2.0]:
+						var q: Vector2 = x + n * dn + tt * side * (float(st["hw"]) + 1.2)
+						var who: Array = []
+						for id2 in site.ids():
+							var nd2 := site.node_of(id2)
+							if nd2 == null:
+								continue
+							for gi in BastideResultApplier.geometry(nd2):
+								var bb: AABB = gi.global_transform * gi.get_aabb()
+								if bb.position.x <= q.x and q.x <= bb.end.x and bb.position.z <= q.y and q.y <= bb.end.z and bb.size.x < 60.0:
+									who.append("%s:%d" % [site.get_record(id2).get("kind"), id2])
+									break
+						print("  autour (côté %d, n %.1f) %s sol %.2f : %s" % [side, dn, q, field.height(q.x, q.y) if field else 0.0, who])
+			for v in (4 if OS.has_environment("STAIR_SIDES") else 2):
+				var eye: Vector2 = [x + n * (run + 4.0), x - n * 5.0, x + n * (run * 0.5) + tt * 9.0, x + n * (run * 0.5) - tt * 9.0][v]
+				var ey: float = [low + 1.7, up + 2.2, level + 5.0, level + 5.0][v]
+				var at: Vector2 = [x - n * 2.0, x + n * (run * 0.6), x + n * (run * 0.4), x + n * (run * 0.4)][v]
+				var ay: float = [level + 0.6, g + 0.3, g + 0.5, g + 0.5][v]
+				cam.fov = 62.0
+				if v == 2 and OS.has_environment("STAIR_TOP"):
+					# Vue de dessus (nord de l'image = vers le haut de l'escalier).
+					var mid: Vector2 = x + n * (run * 0.4)
+					cam.look_at_from_position(Vector3(mid.x, level + 22.0, mid.y), Vector3(mid.x, level, mid.y), Vector3(-n.x, 0, -n.y))
+				else:
+					cam.look_at_from_position(Vector3(eye.x, ey, eye.y), Vector3(at.x, ay, at.y))
+				for f in int(OS.get_environment("VIEW_FRAMES")) if OS.has_environment("VIEW_FRAMES") else 10:
+					await process_frame
+				get_root().get_viewport().get_texture().get_image().save_png(out_dir.path_join("esc_%02d_%s.png" % [k, ["bas", "haut", "cote_a", "cote_b"][v]]))
+			k += 1

@@ -73,7 +73,9 @@ static func carve(poly: PackedVector2Array, level: float, base: BastideHeightFie
 		var dist := _inner_distance(heights, w, d, base.cell)
 		for k in heights.size():
 			if not is_nan(heights[k]):
-				var u := clampf(dist[k] / reach, 0.0, 1.0)
+				# Plat le long du bord : le haut des escaliers et le chemin de ronde
+				# arrivent au niveau du sol, sans marche de terre derrière.
+				var u := clampf((dist[k] - FLAT_EDGE) / maxf(reach - FLAT_EDGE, 1.0), 0.0, 1.0)
 				heights[k] = level + slope * u * u * (3.0 - 2.0 * u)
 	var r := Rect2(base.origin + Vector2(i0, j0) * base.cell, Vector2(w, d) * base.cell)
 	return {"type": "plateau", "level": level, "i0": i0, "j0": j0, "w": w, "d": d, "heights": heights,
@@ -284,9 +286,11 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 			_ivy(mb, L, outer[i].lerp(outer[j], 0.5), out_n, ct, minf(top[i] - foot[i] - 0.4, 1.2 + BastideRng.randf_at(seed, "lierre_h", i) * 2.0), seed + i)
 
 	for s: Dictionary in stairs:
-		_stair(mb, L, inv, s, level, stone, cap_col, mortar, seed, coll)
+		_stair(mb, L, inv, s, level, stone, cap_col, mortar, seed, coll, field)
 	res.mesh = mb.commit({ROLE_STONE: style.get_material(), ROLE_LEAF: style.get_foliage_material(),
 		ROLE_PAPER: style.get_paper_material()})
+	# Murs pleins : une ombre simplifiée suffit (pas d'intérieur à percer).
+	res.shadow_share = 0.3
 	res.anchors["stairs"] = stairs.size()
 	var sl: Array = []
 	for st: Dictionary in stairs:
@@ -300,6 +304,9 @@ static func build(poly: PackedVector2Array, level: float, xf: Transform3D, field
 	res.stats = {"segments": n, "stairs": stairs.size(), "triangles": mb.triangle_count}
 	return res
 
+
+## Bande plate (m) le long du bord d'un palier en pente.
+const FLAT_EDGE := 3.5
 
 ## Largeur du chemin de ronde côté palier (couvre une maille de relief en diagonale).
 const INNER := 1.45
@@ -336,7 +343,12 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 				# ondule) ; presque perpendiculaire au mur : exactement perpendiculaire.
 				var chord := _chord(pts, k, x, 5.0)
 				var nn := chord if ina else -chord
-				if nn.dot(wall_n) > cos(deg_to_rad(STAIR_SNAP)):
+				# Un chemin qui tourne juste après le mur (rue qui repart en biais en
+				# haut) donnerait un escalier de travers : le tronçon tout proche du
+				# mur, s'il est droit, décide.
+				var close := _chord(pts, k, x, 1.5)
+				var nc := close if ina else -close
+				if nn.dot(wall_n) > cos(deg_to_rad(STAIR_SNAP)) or nc.dot(wall_n) > cos(deg_to_rad(STAIR_SNAP)):
 					nn = wall_n
 				var cos_max := cos(deg_to_rad(STAIR_SKEW))
 				if nn.dot(wall_n) < cos_max:
@@ -358,9 +370,21 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 					count = ceili(drop / RISE)
 				if count <= 1:
 					continue
+				# Deux chemins qui franchissent le mur côte à côte : un seul escalier,
+				# élargi pour les deux (pas deux volées séparées par un pilier).
 				var dup := false
 				for s: Dictionary in out:
-					if (s["x"] as Vector2).distance_to(x2) < hw * 2.0 + 1.0:
+					var dx: Vector2 = x2 - (s["x"] as Vector2)
+					if absf(dx.dot(s["n"])) < 2.5 and absf(dx.dot(s["t"])) < hw + float(s["hw"]) + 2.0 * _margin(hw) + 1.5:
+						dup = true
+						var o := dx.dot(s["t"])
+						var lo := minf(-float(s["hw"]), o - hw)
+						var hi := maxf(float(s["hw"]), o + hw)
+						s["x"] = (s["x"] as Vector2) + (s["t"] as Vector2) * (lo + hi) * 0.5
+						s["hw"] = (hi - lo) * 0.5
+						s["count"] = maxi(int(s["count"]), count)
+						s["ground"] = minf(float(s["ground"]), g)
+					elif dx.length() < hw * 2.0 + 1.0:
 						dup = true
 				if not dup:
 					out.append({"x": x2, "n": nn, "t": t, "hw": hw, "ground": g, "count": count})
@@ -368,7 +392,7 @@ static func _find_stairs(poly: PackedVector2Array, level: float, field: BastideH
 
 
 static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dictionary, level: float,
-		stone: Color, cap_col: Color, mortar: Color, seed: int, coll: BastideBuildResult) -> void:
+		stone: Color, cap_col: Color, mortar: Color, seed: int, coll: BastideBuildResult, field: BastideHeightField = null) -> void:
 	var x: Vector2 = s["x"]
 	var nn: Vector2 = s["n"]
 	var t: Vector2 = s["t"]
@@ -398,12 +422,34 @@ static func _stair(mb: BastideMeshBuilder, L: Callable, inv: Transform3D, s: Dic
 			var ck: Array = []
 			var para := 0.5 if hw < MONUMENTAL else 1.0
 			var cy := maxf(y + para, level + CAP) if a < THICK else y + para
+			# Le relief descend du palier en pente raide de part et d'autre : le limon
+			# le recouvre, sinon on voit la terre (et ses rochers) au bord des marches.
+			if field:
+				var hi := -INF
+				for q: Vector2 in [e1 + nn * a, e1 + nn * b, e1 + t * side * 0.7 + nn * a, e1 + t * side * 0.7 + nn * b]:
+					hi = maxf(hi, field.height(q.x, q.y))
+				cy = maxf(cy, minf(hi + 0.15, level + CAP))
 			for yy in [low, cy]:
 				for q: Vector2 in [e0 + nn * a, e1 + nn * a, e1 + nn * b, e0 + nn * b]:
 					ck.append(L.call(q.x, yy, q.y))
 			mb.add_block(ROLE_STONE, ck, 0.03, 0.01, stone, mortar)
 			if coll:
 				coll.add_box(ck)
+	# Culées : un massif de pierre de chaque côté du haut de l'escalier, contre le
+	# bout du mur. Le relief passe du palier au sol d'en bas sur une maille (1,5 m) :
+	# sans elles, cette pente de terre (et ses rochers) se voit au bord des marches,
+	# surtout quand le mur est courbe.
+	var cw0 := float(s.get("cheek", hw + _margin(hw)))
+	for side in [-1.0, 1.0]:
+		var e1: Vector2 = x + t * side * cw0
+		var e2: Vector2 = x + t * side * (cw0 + 1.0)
+		var bk: Array = []
+		for yy in [low, level + CAP]:
+			for q: Vector2 in [e1 - nn * INNER, e2 - nn * INNER, e2 + nn * (THICK + 1.3), e1 + nn * (THICK + 1.3)]:
+				bk.append(L.call(q.x, yy, q.y))
+		mb.add_block(ROLE_STONE, bk, 0.03, 0.01, stone, mortar)
+		if coll:
+			coll.add_box(bk)
 	# Palier dallé en haut des marches, jusqu'au chemin de ronde : pas de creux derrière.
 	var cw := float(s.get("cheek", hw + _margin(hw)))
 	var lk: Array = []

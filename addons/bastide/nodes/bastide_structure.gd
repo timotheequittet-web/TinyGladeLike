@@ -341,13 +341,15 @@ func _start_build() -> void:
 		var result := _timed(job)
 		# Pose sur le relief ici, sur le thread, quand le maillage est gardé côté
 		# processeur (sinon elle se fera sur le thread principal, voir _drape_result).
+		var placed := drape.is_empty()   # rien à poser (paliers, jardin…) : prêt tel quel
 		if not drape.is_empty() and BastideDrape.cpu_ready(result):
 			_drape_now(result, drape)
 			result.stats["drape_thread"] = true
-			if lods:
-				var t1 := Time.get_ticks_usec()
-				if BastideMeshLod.apply(result, far):
-					result.stats["lod_ms"] = snappedf((Time.get_ticks_usec() - t1) / 1000.0, 0.1)
+			placed = true
+		if lods and placed:
+			var t1 := Time.get_ticks_usec()
+			if BastideMeshLod.apply(result, far):
+				result.stats["lod_ms"] = snappedf((Time.get_ticks_usec() - t1) / 1000.0, 0.1)
 		var me: Object = self_ref.get_ref()
 		if me:
 			me.call_deferred(&"_finish_build", result)

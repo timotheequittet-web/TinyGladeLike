@@ -157,7 +157,26 @@ static func _steps(src: Dictionary, field: BastideHeightField, xf: Transform3D) 
 	for k in count:
 		if h[k] == INF:
 			h[k] = 0.0
-	return {"h": h, "st": st, "group": src["group"], "grid": grid}
+	# Piliers des redans : posés sur le plus haut des deux paliers, pied sous le plus bas.
+	var pil: Array = []
+	for pl: Dictionary in src.get("pillars", []):
+		var w := xf * (pl["pos"] as Vector3)
+		var ha := h[clampi(int(pl["a"]), 0, count - 1)]
+		var hb := h[clampi(int(pl["b"]), 0, count - 1)]
+		pil.append({"q": Vector2(w.x, w.z), "top": maxf(ha, hb), "low": minf(ha, hb)})
+	return {"h": h, "st": st, "group": src["group"], "grid": grid, "pillars": pil}
+
+
+## Pilier de redan le plus proche d'un point (monde, plan XZ).
+static func _step_pillar(q: Vector2, steps: Dictionary) -> Dictionary:
+	var best := {}
+	var bd := INF
+	for pl: Dictionary in steps.get("pillars", []):
+		var d := q.distance_squared_to(pl["q"])
+		if d < bd:
+			bd = d
+			best = pl
+	return best
 
 
 ## Hauteur de pose du palier le plus proche d'un point (monde, plan XZ).
@@ -193,9 +212,16 @@ const ZONE_BLEND := 1.5
 
 
 static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float,
-		zones: Array = [], steps: Dictionary = {}) -> Vector3:
+		zones: Array = [], steps: Dictionary = {}, pillar := false) -> Vector3:
 	var w := xf * p
 	var g := field.height(w.x, w.z)
+	if pillar and not steps.is_empty():
+		var pl := _step_pillar(Vector2(w.x, w.z), steps)
+		if not pl.is_empty():
+			w.y += float(pl["top"])
+			if p.y < FOOT:
+				w.y = minf(w.y, (xf * p).y - p.y + float(pl["low"]) - STEP_FOOT)
+			return inv * w
 	if not steps.is_empty():
 		# Muret en paliers : tout le palier à une seule hauteur, d'aplomb, posé sur
 		# le point le plus bas de son sol ; le pied s'enfonce de STEP_FOOT sous ce point.
@@ -225,11 +251,11 @@ static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: T
 
 
 static func _points(pts: PackedVector3Array, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float,
-		zones: Array = [], steps: Dictionary = {}) -> PackedVector3Array:
+		zones: Array = [], steps: Dictionary = {}, pillar := false) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	out.resize(pts.size())
 	for i in pts.size():
-		out[i] = _move(pts[i], field, xf, inv, mode, lift, zones, steps)
+		out[i] = _move(pts[i], field, xf, inv, mode, lift, zones, steps, pillar)
 	return out
 
 
@@ -243,7 +269,9 @@ static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, in
 		if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 			continue
 		var before: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var after := _points(before, field, xf, inv, mode, lift, zones, steps)
+		# Surfaces des piliers de redan : posées d'un bloc (voir BastideWallMesher).
+		var pillar := src.surface_get_name(s).begins_with("step_pillar")
+		var after := _points(before, field, xf, inv, mode, lift, zones, steps, pillar)
 		arr[Mesh.ARRAY_VERTEX] = after
 		# Soubassement : les sommets du pied descendus jusqu'au sol sont marqués
 		# (alpha de couleur à 0) pour que le shader pierre y dessine un appareillage de

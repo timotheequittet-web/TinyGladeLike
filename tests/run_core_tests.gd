@@ -1402,6 +1402,11 @@ func _test_wall_steps() -> void:
 			near_cut = near_cut or absf(c - cut) < 0.6
 		if near_cut or c < 0.6 or c > 15.4:
 			continue
+		var near_pillar := false
+		for cut in layout.step_cuts:
+			near_pillar = near_pillar or absf(c - cut) < 1.1
+		if near_pillar:
+			continue
 		var k := BastideWallGenerator.step_of(layout, c)
 		var r: Array = by_step.get(k, [INF, -INF])
 		by_step[k] = [minf(r[0], bins[bi]), maxf(r[1], bins[bi])]
@@ -1412,11 +1417,15 @@ func _test_wall_steps() -> void:
 	# Le pied ne flotte jamais : sous chaque tranche, le bas du mur est sous le sol.
 	var lows := {}
 	for s in res.mesh.get_surface_count():
+		if res.mesh.surface_get_name(s) != "body":
+			continue
 		for v: Vector3 in BastideDrape.surface_arrays(res.mesh, s)[Mesh.ARRAY_VERTEX]:
 			var bi := floori((v.x + 8.0) / 0.5)
 			lows[bi] = minf(lows.get(bi, INF), v.y - f.height(v.x, v.z))
 	var buried := true
 	for bi: int in lows:
+		if lows[bi] >= -0.2:
+			print("    tranche %d : pied à %.2f du sol" % [bi, lows[bi]])
 		buried = buried and lows[bi] < -0.2
 	check(buried, "redans : le pied de chaque palier est enterré, jamais en l'air")
 	# Sur une pente qui monte, chaque palier est plus haut que le précédent.
@@ -1425,6 +1434,21 @@ func _test_wall_steps() -> void:
 	for i in range(1, hs.size()):
 		rising = rising and hs[i] > hs[i - 1]
 	check(rising, "redans : les paliers suivent le sens de la pente")
+	# Un pilier à chaque redan, d'aplomb, plus haut que les deux paliers qu'il sépare.
+	var n_step := 0
+	for pl: Dictionary in layout.pillars:
+		if pl.get("step", false):
+			n_step += 1
+	check(n_step == layout.step_cuts.size(), "redans : un pilier à chaque redan (%d)" % n_step)
+	var pillar_ok := true
+	for s in res.mesh.get_surface_count():
+		if res.mesh.surface_get_name(s) != "step_pillar_roof":
+			continue
+		for v: Vector3 in BastideDrape.surface_arrays(res.mesh, s)[Mesh.ARRAY_VERTEX]:
+			# Le toit du pilier le plus proche dépasse le faîte des paliers voisins.
+			var k := BastideWallGenerator.step_of(layout, v.x + 8.0)
+			pillar_ok = pillar_ok and v.y > hs[k] + 1.3
+	check(pillar_ok, "redans : le toit de chaque pilier passe au-dessus des paliers")
 
 
 func _test_terrain() -> void:

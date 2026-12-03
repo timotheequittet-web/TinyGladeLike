@@ -31,7 +31,7 @@ func solve() -> Array:
 	data.append_array(houses)
 	data.append_array(path_recs)
 	data.append_array(WallSolver.solve(walls, report))                           # 4
-	data.append_array(DetailAndFoliageSolver.solve(nature, report))              # 5
+	data.append_array(DetailAndFoliageSolver.solve(nature, paths, buildings, report))              # 5
 	return data
 
 

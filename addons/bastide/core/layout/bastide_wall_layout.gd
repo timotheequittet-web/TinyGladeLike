@@ -100,6 +100,8 @@ var castle := false
 ## Muret posé en paliers horizontaux sur le relief (voir BastideWallGenerator.step_cuts).
 var stepped := false
 var step_cuts := PackedFloat32Array()
+## Côté des piliers des redans.
+var step_pillar_w := 0.0
 var stone_top := INF
 var dobei_half := 0.3
 ## Facteur de taille des pierres (1 = celles du style).

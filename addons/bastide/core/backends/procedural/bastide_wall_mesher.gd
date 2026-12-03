@@ -8,6 +8,10 @@ const EndKind := BastideWallLayout.EndKind
 const ROLE_BODY := &"body"
 const ROLE_ROOF := &"roof"
 const ROLE_WOOD := &"wood"
+## Piliers des redans : surfaces à part, que la pose sur le relief cale d'un bloc
+## sur le plus haut des deux paliers qu'ils séparent (voir BastideDrape).
+const ROLE_STEP_BODY := &"step_pillar_body"
+const ROLE_STEP_ROOF := &"step_pillar_roof"
 const SINK := 0.03
 
 
@@ -148,6 +152,8 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 		var pl: Dictionary = layout.pillars[pi]
 		if fortress and not pl.get("gate", false):
 			tower.call(pl.pos, pl.dir, pi)
+		elif pl.get("step", false):
+			_step_pillar(mb, layout, pl, pi, ws)
 		elif not fortress:
 			_add_pillar(mb, col, layout, pl, pi, ws, with_collision)
 	if fortress:
@@ -209,6 +215,8 @@ static func build(layout: BastideWallLayout, style: BastideStyle, with_collision
 		ROLE_BODY: style.get_material(),
 		ROLE_ROOF: style.get_roof_material(),
 		ROLE_WOOD: style.get_wood_material(),
+		ROLE_STEP_BODY: style.get_material(),
+		ROLE_STEP_ROOF: style.get_roof_material(),
 	})
 	timings["commit"] = Time.get_ticks_usec() - _t
 	result.stats = {
@@ -249,10 +257,17 @@ static func _steps_anchor(layout: BastideWallLayout) -> Dictionary:
 		for p: Vector3 in [g.a, g.b, ((g.a as Vector3) + (g.b as Vector3)) * 0.5]:
 			probes.append(p)
 			probe_group.append(gi)
+	var pillars: Array = []
 	for pl: Dictionary in layout.pillars:
+		if pl.get("step", false):
+			# Pilier de redan : il appartient aux deux paliers qui l'encadrent.
+			var sv: float = pl.s
+			pillars.append({"pos": pl.pos, "a": BastideWallGenerator.step_of(layout, sv - 0.05),
+				"b": BastideWallGenerator.step_of(layout, sv + 0.05)})
+			continue
 		probes.append(pl.pos)
 		probe_group.append(BastideWallGenerator.step_of(layout, float(pl.s)))
-	return {"stations": stations, "group": group, "probes": probes, "probe_group": probe_group,
+	return {"pillars": pillars, "stations": stations, "group": group, "probes": probes, "probe_group": probe_group,
 		"count": maxi(layout.step_cuts.size() + (0 if layout.closed else 1), 1)}
 
 
@@ -404,6 +419,58 @@ static func _add_end_cap(mb: BastideMeshBuilder, layout: BastideWallLayout, run:
 		mb.add_quad(ROLE_BODY, layout.face_point(run, sv, py, -1.0), layout.face_point(run, sv, py, 1.0),
 			layout.face_point(run, sv, h - 0.02, 1.0), layout.face_point(run, sv, h - 0.02, -1.0),
 			outward, p.darkened(0.12), p.darkened(0.12), p, p)
+
+
+## Pilier d'un redan : socle de pierre, fût enduit, petit toit de tuiles à quatre
+## pans dont l'égout passe 15 cm au-dessus du faîte du palier le plus haut et qui
+## couvre la tranche des petits toits des deux paliers. Construit à plat ; la pose
+## sur le relief le met d'un bloc à la hauteur du palier haut.
+static func _step_pillar(mb: BastideMeshBuilder, layout: BastideWallLayout, p: Dictionary, pi: int,
+		ws: BastideWallStyle) -> void:
+	var base: Vector3 = p.pos
+	var fwd: Vector3 = (p.dir as Vector3).normalized()
+	var right := BastidePolyline.right_of(fwd)
+	var half: float = float(p.width) * 0.5
+	var wall_top := layout.height
+	if layout.cap_roof:
+		wall_top += 0.05 + (layout.top_half() + layout.cap_overhang) * layout.cap_tan
+	else:
+		wall_top += layout.coping_thickness
+	var eave_y := wall_top + 0.15
+	var box := func(hh: float, ya: float, yb: float) -> Array:
+		return [
+			base + (-fwd - right) * hh + Vector3(0, ya, 0), base + (fwd - right) * hh + Vector3(0, ya, 0),
+			base + (fwd + right) * hh + Vector3(0, ya, 0), base + (-fwd + right) * hh + Vector3(0, ya, 0),
+			base + (-fwd - right) * hh + Vector3(0, yb, 0), base + (fwd - right) * hh + Vector3(0, yb, 0),
+			base + (fwd + right) * hh + Vector3(0, yb, 0), base + (-fwd + right) * hh + Vector3(0, yb, 0),
+		]
+	var stone := ws.quoin_color.darkened(BastideRng.randf_at(layout.seed, "step_pillar", pi) * 0.06)
+	var mortar := ws.mortar_color
+	var plinth := layout.plaster_from if is_finite(layout.plaster_from) else eave_y - 0.12
+	plinth = clampf(plinth, layout.footing + 0.2, eave_y - 0.12)
+	mb.add_block(ROLE_STEP_BODY, box.call(half + 0.02, layout.footing, plinth), 0.03, 0.01, stone, mortar.lerp(stone, 0.4))
+	if plinth < eave_y - 0.12:
+		var pc := layout.plaster_color if is_finite(layout.plaster_from) else stone
+		mb.add_block(ROLE_STEP_BODY, box.call(half, plinth, eave_y), 0.0, 0.0, pc, pc.darkened(0.1))
+	# Petit toit à quatre pans : il déborde du fût et couvre les petits toits voisins.
+	var ho := maxf(half + 0.15, layout.top_half() + layout.cap_overhang + 0.06)
+	var rise := ho * maxf(layout.cap_tan, 0.45)
+	var tile := ws.cap_color
+	var under := ws.cap_wood_color
+	var apex := base + Vector3(0, eave_y + rise, 0)
+	var ring := [base + (-fwd - right) * ho, base + (fwd - right) * ho, base + (fwd + right) * ho, base + (-fwd + right) * ho]
+	for i in 4:
+		var a: Vector3 = ring[i] + Vector3(0, eave_y, 0)
+		var b: Vector3 = ring[(i + 1) % 4] + Vector3(0, eave_y, 0)
+		var shade := tile.darkened(0.06 * (i % 2))
+		mb.add_tri(ROLE_STEP_ROOF, b, a, apex, (a + b) * 0.5 - base, shade, shade, tile.lightened(0.05))
+	# Dessous du débord, en bois, et bourrelet d'égout.
+	var r0: Vector3 = ring[0] + Vector3(0, eave_y, 0)
+	var r1: Vector3 = ring[1] + Vector3(0, eave_y, 0)
+	var r2: Vector3 = ring[2] + Vector3(0, eave_y, 0)
+	var r3: Vector3 = ring[3] + Vector3(0, eave_y, 0)
+	mb.add_quad(ROLE_STEP_BODY, r0, r1, r2, r3, Vector3.DOWN, under, under, under, under)
+	mb.add_block(ROLE_STEP_ROOF, box.call(ho + 0.02, eave_y - 0.05, eave_y + 0.01), 0.0, 0.0, tile.darkened(0.15), tile.darkened(0.2))
 
 
 static func _add_pillar(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout,

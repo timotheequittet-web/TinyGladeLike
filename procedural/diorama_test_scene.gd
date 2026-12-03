@@ -105,6 +105,8 @@ func _run() -> void:
 		[Vector3(2.6, g + 1.6, 13.5), Vector3(0.5, g + 1.2, 5), 65.0, "w_passage"],
 		[Vector3(-3, g + 2.2, 5), Vector3(0, g + 2.5, -6), 70.0, "w_cour"],
 		[Vector3(0, g + 40, 0.5), Vector3(0, g, -1), 50.0, "w_dessus"],
+		# De près : une fenêtre de l'étage (lueur des shōji).
+		[Vector3(-2.2, g + 5.2, 0.5), Vector3(-2.2, g + 5.0, -3.0), 45.0, "w_fenetre"],
 	]
 	if OS.get_environment("ONLY") != "":
 		views = views.filter(func(v3: Array) -> bool: return String(v3[3]) in OS.get_environment("ONLY").split(","))

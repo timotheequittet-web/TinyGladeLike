@@ -154,10 +154,11 @@ func get_paper_material() -> Material:
 		m.vertex_color_is_srgb = true
 		m.roughness = 1.0
 		m.emission_enabled = true
-		m.emission = Color(1.0, 0.86, 0.62)
+		# Lueur chaude, orangée, des shoji éclairés de l'intérieur ; elle monte au
+		# crépuscule jusqu'à 1,3 avec les lanternes (cycle jour/nuit).
+		m.emission = Color(1.0, 0.58, 0.22)
 		m.emission_energy_multiplier = 0.18
-		# La nuit, les shoji et les lanternes de pierre s'allument (cycle jour/nuit).
-		BastideGlow.register(m, 0.18, 1.5)
+		BastideGlow.register(m, 0.18, 1.3)
 		_default_paper = m
 	return _default_paper
 

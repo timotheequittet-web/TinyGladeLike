@@ -206,6 +206,12 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 			var w := spec.ground_xf * _pos_at(pts, cum, closed, sv)
 			return spec.ground.height(w.x, w.z)
 		layout.step_cuts = step_cuts(layout.length, gh, avoid)
+		# Un pilier carré à chaque redan : il cache la tranche des paliers.
+		layout.step_pillar_w = maxf(STEP_PILLAR, layout.half_base * 2.0 + 0.2)
+		for c in layout.step_cuts:
+			var d := BastidePolyline.flat_dir(_pos_at(pts, cum, closed, c - 0.25), _pos_at(pts, cum, closed, c + 0.25))
+			layout.pillars.append({"pos": _pos_at(pts, cum, closed, c), "dir": d, "width": layout.step_pillar_w,
+				"s": c, "top": 0.0, "step": true})
 
 	# --- Tronçons ----------------------------------------------------------
 	for bi in breaks.size() - 1:
@@ -213,7 +219,7 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 		var b: int = breaks[bi + 1]
 		var pieces: Array = []
 		for piece: Array in _cut(cum[a], cum[b], kind_of.call(a), kind_of.call(b), cut_spans, gate_end):
-			pieces.append_array(_split_steps(piece, layout.step_cuts))
+			pieces.append_array(_split_steps(piece, layout.step_cuts, layout.step_pillar_w * 0.5 + STEP_GAP * 0.5))
 		for piece: Array in pieces:
 			var ka: int = piece[2]
 			var kb: int = piece[3]
@@ -246,6 +252,8 @@ const STEP_KEEP_OUT := 0.8
 ## Jour entre deux paliers : le bout du palier haut le cache, et chaque sommet
 ## reste sans ambiguïté rattaché à son palier au moment de la pose.
 const STEP_GAP := 0.02
+## Côté minimal du pilier d'un redan (m) ; il est toujours plus large que le mur.
+const STEP_PILLAR := 0.45
 ## Au-delà, c'est un rempart (tours, portes fortifiées) : il garde l'ancienne pose.
 const STEP_MAX_HEIGHT := 6.0
 
@@ -296,15 +304,16 @@ static func step_cuts(length: float, ground: Callable, avoid: Array[Vector2]) ->
 	return cuts
 
 
-## Coupe un morceau de tronçon [début, fin, genres, portails] aux redans qu'il contient.
-static func _split_steps(piece: Array, cuts: PackedFloat32Array) -> Array:
+## Coupe un morceau de tronçon [début, fin, genres, portails] aux redans qu'il
+## contient ; `half_gap` : la moitié de la place laissée au pilier du redan.
+static func _split_steps(piece: Array, cuts: PackedFloat32Array, half_gap: float) -> Array:
 	var out: Array = []
 	var cur := piece.duplicate()
 	for c in cuts:
 		if c <= float(cur[0]) + 0.3 or c >= float(cur[1]) - 0.3:
 			continue
-		out.append([cur[0], c - STEP_GAP * 0.5, cur[2], EndKind.OPEN, cur[4], false])
-		cur = [c + STEP_GAP * 0.5, cur[1], EndKind.OPEN, cur[3], false, cur[5]]
+		out.append([cur[0], c - half_gap, cur[2], EndKind.OPEN, cur[4], false])
+		cur = [c + half_gap, cur[1], EndKind.OPEN, cur[3], false, cur[5]]
 	out.append(cur)
 	return out
 

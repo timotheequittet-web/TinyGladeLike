@@ -432,8 +432,18 @@ static func _summit(p: Dictionary, y: float, style: String, next_seed: Callable)
 	out.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": 20.0, "points": court})
 	# Allée devant les ailes, qui rejoint la cour.
 	var wz := hall_z + 6.0 + 11.0 + 2.2
+	# Ses bouts restent à 5 m du mur du sommet (courbe) : sinon le pavé coule sur la
+	# pente, à côté de l'escalier.
+	var inside := func(q: Vector2) -> Vector2:
+		for it in 12:
+			var d := q - c
+			var th := atan2(d.x, d.y)
+			if d.length() <= _ring_r(p, n_rings, th) - 5.0:
+				break
+			q = q.lerp(mid + fwd * wz, 0.15)
+		return q
 	out.append({"kind": "path", "seed": next_seed.call(), "style": style, "width": 3.6,
-		"points": [_xyz(mid - right * 31.0 + fwd * wz), _xyz(mid + fwd * wz), _xyz(mid + right * 31.0 + fwd * wz)]})
+		"points": [_xyz(inside.call(mid - right * 31.0 + fwd * wz)), _xyz(mid + fwd * wz), _xyz(inside.call(mid + right * 31.0 + fwd * wz))]})
 	# Jardin derrière : étang et pins.
 	var pc := mid - fwd * (depth * 0.22)
 	var pond: Array = []

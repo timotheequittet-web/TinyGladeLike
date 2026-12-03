@@ -20,6 +20,9 @@ var door_facade := -1
 var door_at := -1.0
 ## Portes en plus (ouvertes sur un engawa…) : Vector2(indice du côté, place 0..1).
 var extra_doors: Array = []
+## Volumes voisins collés (prismes dans le repère local : {"poly", "top"}) : rien
+## de cette maison (débord de toit, auvent) n'y entre.
+var party: Array = []
 ## Terriers : relief (collines comprises) autour du tracé, en repère local et
 ## au-dessus du sol de la maison : {o: Vector2, cell, w, d, heights}. Vide : à plat.
 var ground := {}

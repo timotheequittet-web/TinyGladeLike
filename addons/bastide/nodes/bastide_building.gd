@@ -61,6 +61,13 @@ var covered_by: Array = []:
 		covered_by = value
 		queue_rebuild()
 
+## Maisons collées : [{"poly": contour (repère du parent), "floors": étages}]. Leur
+## volume est interdit à cette maison : débords de toit et auvents s'y arrêtent.
+var party_walls: Array = []:
+	set(value):
+		party_walls = value
+		queue_rebuild()
+
 ## Portes en plus : Vector2(côté du tracé, place 0..1), par ex. vers un engawa.
 var extra_doors: Array = []:
 	set(value):
@@ -138,7 +145,40 @@ static func compute(spec: BastideBuildingSpec, st: BastideStyle, with_collision:
 	var layout := BastideBuildingGenerator.generate(spec, st)
 	if layout.is_empty():
 		return BastideBuildResult.new()
-	return BastideBuildingMesher.build(layout, st, with_collision)
+	var r := BastideBuildingMesher.build(layout, st, with_collision)
+	# Maisons collées : le débord de toit et l'auvent s'arrêtent au mur du voisin.
+	if not spec.party.is_empty() and r.mesh:
+		r.mesh = BastideMeshClip.subtract_prisms(r.mesh, spec.party)
+		r.stats["clipped"] = int(r.mesh.get_meta(&"bastide_clipped", 0))
+	return r
+
+
+## Volumes des maisons collées, dans le repère local : contour réduit de 5 cm (le
+## mur de cette maison, sur la limite, reste entier) et hauteur jusqu'au haut de
+## leur toit (estimée d'après leurs étages et leur plus petit côté).
+func _party_prisms() -> Array:
+	var out: Array = []
+	if party_walls.is_empty():
+		return out
+	var st := get_effective_style()
+	var bs := st.get_building_style()
+	var rs := st.get_roof_style()
+	var to_local := Transform3D(transform.basis.orthonormalized(), position).affine_inverse()
+	for pw: Dictionary in party_walls:
+		var lp := PackedVector2Array()
+		for p: Vector3 in pw["poly"]:
+			var l := to_local * p
+			lp.append(Vector2(l.x, l.z))
+		var shrunk := Geometry2D.offset_polygon(lp, -0.05, Geometry2D.JOIN_MITER)
+		if shrunk.is_empty():
+			continue
+		var box := Rect2(lp[0], Vector2.ZERO)
+		for q in lp:
+			box = box.expand(q)
+		var rise := minf(box.size.x, box.size.y) * 0.5 * tan(deg_to_rad(rs.pitch))
+		var top := bs.plinth_height + maxi(int(pw.get("floors", 1)), 1) * bs.floor_height + rise + rs.thickness
+		out.append({"poly": shrunk[0], "top": top})
+	return out
 
 
 ## Pour les voisins : contour (celui de la dernière génération, redressé) et portes.
@@ -183,6 +223,7 @@ func build_spec() -> BastideBuildingSpec:
 		spec.door_facade = int(door_aligned.x)
 		spec.door_at = door_aligned.y
 	spec.extra_doors = extra_doors.duplicate()
+	spec.party = _party_prisms()
 	if is_burrow():
 		spec.ground = _burrow_ground(spec.footprint)
 	return spec

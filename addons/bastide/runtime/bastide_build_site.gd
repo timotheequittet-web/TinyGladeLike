@@ -565,6 +565,11 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 	covered.append_array(neighbours["polys"])
 	if covered != b.covered_by:
 		b.covered_by = covered
+	var party: Array = []
+	for i in neighbours["polys"].size():
+		party.append({"poly": neighbours["polys"][i], "floors": neighbours["floors"][i]})
+	if party != b.party_walls:
+		b.party_walls = party
 	# Terrasse devant la porte principale : la porte se centre sur elle.
 	var aligned := Vector2(-1, -1)
 	if main != Vector3.INF:
@@ -593,13 +598,14 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 
 
 ## Maisons accolées : un passage entre les deux, au milieu du mur commun.
-## {doors: [Vector2(côté, place)], polys: [contours des voisines]}.
+## {doors: [Vector2(côté, place)], polys: [contours des voisines], floors: [leurs étages]}.
 func _linked_houses(house: Dictionary) -> Dictionary:
 	var doors: Array = []
 	var polys: Array = []
+	var floors: Array = []
 	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
 	if hp.size() < 3:
-		return {"doors": doors, "polys": polys}
+		return {"doors": doors, "polys": polys, "floors": floors}
 	# Maison de ville (« mitoyen ») : le mur commun reste plein, pas de passage.
 	var party := bool(house.get("mitoyen", false))
 	var box := AABB(hp[0], Vector3.ZERO)
@@ -648,8 +654,9 @@ func _linked_houses(house: Dictionary) -> Dictionary:
 				linked = true
 		if linked:
 			polys.append(op)
+			floors.append(int(o.get("floors", 0)))
 	doors.sort()
-	return {"doors": doors, "polys": polys}
+	return {"doors": doors, "polys": polys, "floors": floors}
 
 
 ## Un engawa posé, bougé ou retiré : les maisons voisines ouvrent (ou referment) une porte.

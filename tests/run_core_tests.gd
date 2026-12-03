@@ -70,6 +70,7 @@ func _init() -> void:
 	_test_forest()
 	_test_terrain()
 	_test_wall_steps()
+	_test_mesh_clip()
 	_test_silhouettes()
 	# Jardins d'eau.
 	_test_pond_shape()
@@ -1363,6 +1364,31 @@ func _box_result(x0: float, x1: float) -> BastideBuildResult:
 	r.mesh = st.commit()
 	r.collision_faces = PackedVector3Array([c[0], c[1], c[5]])
 	return r
+
+
+func _test_mesh_clip() -> void:
+	print("Maisons collées : rien n'entre chez le voisin")
+	# Un débord de 2 m de long, de x = -1 à x = 1, à 3 m de haut ; le voisin occupe x > 0.
+	var mb := BastideMeshBuilder.new()
+	mb.add_quad(&"roof", Vector3(-1, 3, -1), Vector3(1, 3, -1), Vector3(1, 3, 1), Vector3(-1, 3, 1), Vector3.UP,
+		Color.RED, Color.RED, Color.RED, Color.RED)
+	mb.add_quad(&"roof", Vector3(-1, 9, -1), Vector3(1, 9, -1), Vector3(1, 9, 1), Vector3(-1, 9, 1), Vector3.UP,
+		Color.RED, Color.RED, Color.RED, Color.RED)
+	var mesh := mb.commit()
+	var prism := {"poly": PackedVector2Array([Vector2(0, -5), Vector2(5, -5), Vector2(5, 5), Vector2(0, 5)]), "top": 6.0}
+	var out := BastideMeshClip.subtract_prisms(mesh, [prism])
+	var inside := 0
+	var low_max_x := -INF
+	var high_max_x := -INF
+	for v: Vector3 in BastideDrape.surface_arrays(out, 0)[Mesh.ARRAY_VERTEX]:
+		if v.x > 1e-4 and v.y < 6.0:
+			inside += 1
+		if v.y < 6.0:
+			low_max_x = maxf(low_max_x, v.x)
+		else:
+			high_max_x = maxf(high_max_x, v.x)
+	check(inside == 0 and absf(low_max_x) < 1e-4, "découpe : le débord s'arrête pile au mur du voisin")
+	check(absf(high_max_x - 1.0) < 1e-4, "découpe : ce qui passe au-dessus du voisin est gardé")
 
 
 func _test_wall_steps() -> void:

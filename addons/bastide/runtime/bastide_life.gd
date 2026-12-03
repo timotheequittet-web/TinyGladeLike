@@ -65,6 +65,14 @@ var _fly_state: Array = []   # [{pos, vel, target, rest}]
 var _rng := RandomNumberGenerator.new()
 var _scan_timer := 0.0
 var _signature := ""
+## Tri par distance (fumées, lanternes) : refait quelques fois par seconde, pas à
+## chaque image (une capitale compte des centaines de lanternes).
+var _sort_timer := 0.0
+var _light_order: Array = []
+## Fumées animées à la fois : les plus proches (une fumée coûte un calcul de
+## particules par image et un appel de dessin).
+@export var smoke_budget := 18
+@export var smoke_distance := 110.0
 
 
 func _ready() -> void:
@@ -93,6 +101,11 @@ func _process(delta: float) -> void:
 	if _scan_timer <= 0.0:
 		_scan_timer = 1.5
 		_scan()
+	_sort_timer -= delta
+	if _sort_timer <= 0.0:
+		_sort_timer = 0.35
+		_light_order = []
+		_cull_smokes()
 	_update_lights()
 	_update_birds(delta)
 	_update_butterflies(delta)
@@ -153,6 +166,31 @@ func _sync_smokes(points: Array) -> void:
 		if not keep.has(k):
 			(_smokes[k] as Node).queue_free()
 			_smokes.erase(k)
+
+
+## Seules les fumées proches s'animent ; les autres sont cachées (une particule
+## cachée n'est plus calculée), et réapparaissent déjà formées (preprocess).
+func _cull_smokes() -> void:
+	if _smokes.is_empty():
+		return
+	var eye := camera.global_position if camera else Vector3.ZERO
+	var far := smoke_distance * BastideGraphics.detail
+	var near: Array = []
+	for k: Vector3i in _smokes:
+		var s: CPUParticles3D = _smokes[k]
+		var d2 := s.global_position.distance_squared_to(eye)
+		if d2 < far * far:
+			near.append([d2, s])
+		elif s.visible:
+			s.visible = false
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var budget := int(smoke_budget * clampf(BastideGraphics.detail, 0.5, 1.5))
+	for i in near.size():
+		var s: CPUParticles3D = near[i][1]
+		var on := i < budget
+		if on and not s.visible:
+			s.restart()
+		s.visible = on
 
 
 func _make_smoke(p: Vector3) -> CPUParticles3D:
@@ -277,10 +315,12 @@ func _update_lights() -> void:
 	var d := BastideGraphics.detail
 	var fog := 0.6 if d > 1.2 else 0.0   # halo dans la brume volumétrique : Ultra seulement
 	# Seules les plus proches restent allumées (les autres gardent papier et halo).
-	var order := range(_lights.size())
-	if budget > 0:
-		order.sort_custom(func(a: int, b: int) -> bool:
-			return (_lights[a]["pos"] as Vector3).distance_squared_to(eye) < (_lights[b]["pos"] as Vector3).distance_squared_to(eye))
+	if _light_order.size() != _lights.size():
+		_light_order = range(_lights.size())
+		if budget > 0:
+			_light_order.sort_custom(func(a: int, b: int) -> bool:
+				return (_lights[a]["pos"] as Vector3).distance_squared_to(eye) < (_lights[b]["pos"] as Vector3).distance_squared_to(eye))
+	var order := _light_order
 	for rank in order.size():
 		var l: Dictionary = _lights[order[rank]]
 		var o: OmniLight3D = l["light"]

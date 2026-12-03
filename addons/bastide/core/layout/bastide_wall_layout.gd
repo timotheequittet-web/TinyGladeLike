@@ -93,6 +93,14 @@ var plaster_color := Color.WHITE
 var cap_roof := false
 var cap_overhang := 0.3
 var cap_tan := 0.5
+## Rempart à la japonaise (château) : soubassement de gros blocs (ishigaki) au profil
+## en éventail (très évasé au pied, presque droit en haut) jusqu'à `stone_top`, puis
+## mur blanc enduit (dobei) mince à petit toit de tuiles.
+var castle := false
+var stone_top := INF
+var dobei_half := 0.3
+## Facteur de taille des pierres (1 = celles du style).
+var stone_scale := 1.0
 
 
 func is_empty() -> bool:
@@ -139,7 +147,25 @@ func _height_exact(sv: float) -> float:
 
 ## Demi-épaisseur à la hauteur y (relative au pied).
 func half_thickness_at(y: float) -> float:
+	if castle:
+		if y > stone_top + 0.005:
+			return dobei_half
+		return castle_half(y)
 	return lerpf(half_base, half_top, clampf(y / maxf(height, 0.01), 0.0, 1.0))
+
+
+## Profil en éventail du soubassement de château (ogi-no-kobai).
+func castle_half(y: float) -> float:
+	var t := clampf(y / maxf(stone_top, 0.01), 0.0, 1.0)
+	return half_top + (half_base - half_top) * pow(1.0 - t, CASTLE_CURVE)
+
+
+const CASTLE_CURVE := 2.6
+
+
+## Demi-largeur du sommet (sous le petit toit ou le chaperon).
+func top_half() -> float:
+	return dobei_half if castle else half_top
 
 
 ## Point sur une face du mur : side = +1 (droite du tracé) ou -1 (gauche).

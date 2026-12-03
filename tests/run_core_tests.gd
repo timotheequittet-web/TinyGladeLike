@@ -49,12 +49,16 @@ func _init() -> void:
 	_test_path_joins_path()
 	_test_fence_opens_for_path()
 	_test_torii_on_path()
+	_test_statue()
+	_test_monumental_stairs()
 	_test_plants_keep_clear()
 	_test_garden_determinism()
 	_test_garden_meshes()
 	# Étape 6 : portails dans les murets, terrasses et engawa.
 	_test_wall_gate_japanese()
 	_test_wall_gate_medieval()
+	_test_fortress_wall()
+	_test_castle_wall()
 	_test_wall_gate_cases()
 	_test_terrace_rect()
 	_test_terrace_engawa_snap()
@@ -837,6 +841,31 @@ func _test_torii_on_path() -> void:
 	check(_mesh_ok(r) and not r.collision_faces.is_empty(), "le torii se génère, avec collisions")
 
 
+func _test_statue() -> void:
+	print("Capitale : statue sur socle (placeholder, sans modèle de kit)")
+	var r := BastideStatueMesher.build(Vector3.ZERO, Vector3.BACK, 12.0, 1, load(JAPANESE_PATH), "civilisation_absente")
+	check(_mesh_ok(r) and not r.collision_faces.is_empty(), "la statue se génère, avec collisions")
+	var top: Vector3 = r.anchors["top"]
+	check(r.mesh.get_aabb().end.y > top.y + 12.0 * 0.85 and r.mesh.get_aabb().end.y < top.y + 12.5, "la figure fait sa hauteur au-dessus du socle")
+	check(String(r.anchors["kit"]) == "" and BastideStatueMesher.kit_models("").is_empty(), "sans .glb : le gardien procédural")
+	var r2 := BastideStatueMesher.build(Vector3.ZERO, Vector3.BACK, 12.0, 1, load(JAPANESE_PATH))
+	check(r2.mesh.get_faces() == r.mesh.get_faces(), "même seed, même statue")
+
+
+func _test_monumental_stairs() -> void:
+	print("Capitale : escalier monumental (repos, parapets)")
+	check(is_equal_approx(BastidePlateauShape._offset(0, 0, 3.0), 0.0), "aucun recul avant la première marche")
+	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 3.0), 24 * BastidePlateauShape.RUN + 2 * BastidePlateauShape.LAND), "un repos toutes les 12 marches")
+	check(is_equal_approx(BastidePlateauShape._offset(24, 37, 1.0), 24 * BastidePlateauShape.RUN), "escalier ordinaire : pas de repos")
+	check(BastidePlateauShape._margin(3.0) > BastidePlateauShape._margin(1.0), "parapets plus épais sur un grand escalier")
+	# Un chemin qui ondule : l'escalier suit sa direction moyenne, pas un petit segment.
+	var wavy := PackedVector3Array()
+	for i in 40:
+		wavy.append(Vector3(sin(i * 0.9) * 0.4, 0, -10.0 + i * 0.5))
+	var ch := BastidePlateauShape._chord(wavy, 20, Vector2(wavy[20].x, wavy[20].z), 5.0)
+	check(ch.dot(Vector2(0, 1)) > cos(deg_to_rad(BastidePlateauShape.STAIR_SNAP)), "la corde de ±5 m ignore les ondulations (%.1f°)" % rad_to_deg(acos(clampf(ch.dot(Vector2(0, 1)), -1.0, 1.0))))
+
+
 func _test_plants_keep_clear() -> void:
 	print("Décor : les plantes laissent la place")
 	var house := _garden_house()
@@ -979,6 +1008,57 @@ func _test_wall_gate_medieval() -> void:
 		if not plain.is_empty():
 			check(tops.min() > float(plain[0].top), "les piliers du portail sont plus hauts que ceux du mur")
 	check(_mesh_ok(res[1]), "le portail médiéval se dessine (%d triangles)" % (res[1] as BastideBuildResult).stats.get("triangles", 0))
+
+
+func _test_fortress_wall() -> void:
+	print("Capitale : un rempart haut a ses tours et sa porterie")
+	var st: BastideStyle = load(MEDIEVAL_PATH)
+	var ctx := _crossing_ctx([Vector3(0, 0, -8), Vector3(0, 0, 8)])
+	var pts := PackedVector3Array([Vector3(-20, 0, -8), Vector3(-20, 0, 0), Vector3(20, 0, 0), Vector3(20, 0, -8)])
+	var low := BastideWallSpec.from_points(pts, false, 4, 3.0)
+	low.context = ctx
+	var high := BastideWallSpec.from_points(pts, false, 4, 11.0)
+	high.context = ctx
+	var ll := BastideWallGenerator.generate(low, st)
+	var hl := BastideWallGenerator.generate(high, st)
+	check(not BastideWallMesher.is_fortress(ll, st.get_wall_style()) and BastideWallMesher.is_fortress(hl, st.get_wall_style()), "seul le mur haut devient un rempart")
+	check(not BastideWallMesher.is_fortress(hl, (load(JAPANESE_PATH) as BastideStyle).get_wall_style()), "un muret japonais garde son portail couvert")
+	var r := BastideWallMesher.build(hl, st)
+	check(_mesh_ok(r) and hl.gates.size() == 1, "le rempart et sa porterie se dessinent (%d triangles)" % r.stats.get("triangles", 0))
+	var top := r.mesh.get_aabb().end.y
+	check(top > 11.0 + 2.0, "tours plus hautes que le chemin de ronde (%.1f m)" % top)
+
+
+func _test_castle_wall() -> void:
+	print("Capitale japonaise : rempart de château (ishigaki, mur blanc, yagura, porte) et donjon")
+	var st: BastideStyle = load(JAPANESE_PATH)
+	var ws := st.get_wall_style()
+	var ctx := _crossing_ctx([Vector3(0, 0, -8), Vector3(0, 0, 8)])
+	var pts := PackedVector3Array([Vector3(-20, 0, -8), Vector3(-20, 0, 0), Vector3(20, 0, 0), Vector3(20, 0, -8)])
+	var low := BastideWallSpec.from_points(pts, false, 4, 1.9)
+	low.context = ctx
+	var high := BastideWallSpec.from_points(pts, false, 4, 11.0)
+	high.context = ctx
+	var ll := BastideWallGenerator.generate(low, st)
+	var hl := BastideWallGenerator.generate(high, st)
+	check(not ll.castle and hl.castle, "seul le haut mur japonais devient un rempart de château")
+	check(hl.merlons.is_empty() and hl.cap_roof, "pas de créneaux : un petit toit de tuiles")
+	check(hl.half_thickness_at(0.0) > hl.half_thickness_at(hl.stone_top * 0.5) + 0.5
+			and hl.half_thickness_at(hl.stone_top * 0.5) > hl.half_thickness_at(hl.stone_top) + 0.1,
+			"profil en éventail : très large au pied, presque droit en haut")
+	check(is_equal_approx(hl.half_thickness_at(hl.stone_top + 0.5), hl.dobei_half), "mur blanc mince au-dessus des pierres")
+	var flat := true
+	for stn: Dictionary in hl.stones:
+		if float(stn.y1a) > hl.stone_top + 0.01:
+			flat = false
+	check(flat and hl.stones.size() > 50, "les pierres s'arrêtent sous le mur blanc (%d pierres)" % hl.stones.size())
+	var r := BastideWallMesher.build(hl, st)
+	check(_mesh_ok(r) and hl.gates.size() == 1, "rempart et porte se dessinent (%d triangles)" % r.stats.get("triangles", 0))
+	check(r.mesh.get_aabb().end.y > 11.0 + 3.0, "tours et galerie de porte plus hautes que le mur (%.1f m)" % r.mesh.get_aabb().end.y)
+	var lr := BastideWallMesher.build(ll, st)
+	check(_mesh_ok(lr) and lr.mesh.get_aabb().end.y < 4.0, "le muret bas reste un muret (%.1f m)" % lr.mesh.get_aabb().end.y)
+	var keep := BastideKeepMesher.build(Vector3.ZERO, Vector3.BACK, 5, 3, st)
+	check(_mesh_ok(keep) and float(keep.stats.get("height", 0.0)) > 20.0, "donjon à 5 étages (%.1f m)" % float(keep.stats.get("height", 0.0)))
 
 
 func _test_wall_gate_cases() -> void:

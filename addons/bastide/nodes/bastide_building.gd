@@ -163,6 +163,10 @@ func describe() -> Dictionary:
 		"overhang": last_anchors.get("overhang", 0.6)}
 
 
+func wants_far_mesh() -> bool:
+	return not is_burrow()
+
+
 func build_spec() -> BastideBuildingSpec:
 	var pts := _points_override if _use_override else BastideBuildingSpec.points_from_curve(curve)
 	var roof_type := -1

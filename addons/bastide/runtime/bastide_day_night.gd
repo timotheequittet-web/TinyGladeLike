@@ -30,6 +30,10 @@ signal announced(text: String)
 ## Hauteur de la lune (degrés).
 @export var moon_elevation := 42.0
 @export var keyboard := true
+## Multiplie la brume de distance des heures : en dessous de 1, les grandes
+## vues (capitale, vallée) restent lisibles jusqu'à 200 m et plus ; les vues
+## proches changent à peine (la brume ne mord qu'au loin).
+@export_range(0.0, 2.0, 0.05) var fog_scale := 0.45
 
 ## Moments où l'on saute avec N.
 const STOPS := [[6.3, "Aube"], [12.0, "Midi"], [17.2, "Soir"], [21.5, "Nuit"]]
@@ -200,7 +204,7 @@ func _apply() -> void:
 	if env:
 		env.ambient_light_energy = s["amb"]
 		env.fog_light_color = s["fog"]
-		env.fog_density = s["fog_d"]
+		env.fog_density = float(s["fog_d"]) * fog_scale
 		env.volumetric_fog_albedo = s["vol"]
 		env.tonemap_exposure = s["exp"]
 		env.glow_intensity = s["glow"]

@@ -52,13 +52,14 @@ static func apply(result: BastideBuildResult, field: BastideHeightField, xf: Tra
 	var lift := 0.0
 	if mode == Mode.RIGID:
 		lift = maxf(_rigid_lift(result, field, xf), min_lift)
+	var zones := _zones(result.anchors.get("rigid_zones", []), field, xf) if mode == Mode.FOLLOW else []
 	if result.mesh:
-		result.mesh = _mesh(result.mesh, field, xf, inv, mode, lift)
-	result.collision_faces = _points(result.collision_faces, field, xf, inv, mode, lift)
+		result.mesh = _mesh(result.mesh, field, xf, inv, mode, lift, zones)
+	result.collision_faces = _points(result.collision_faces, field, xf, inv, mode, lift, zones)
 	# Points de vie (fumées, lumières) : posés comme le reste.
 	for key in ["smoke", "lights"]:
 		if result.anchors.get(key) is PackedVector3Array:
-			result.anchors[key] = _points(result.anchors[key], field, xf, inv, mode, lift)
+			result.anchors[key] = _points(result.anchors[key], field, xf, inv, mode, lift, zones)
 	for g: Dictionary in result.instances:
 		var out: Array = []
 		for t: Transform3D in g["transforms"]:
@@ -94,10 +95,49 @@ static func _rigid_lift(result: BastideBuildResult, field: BastideHeightField, x
 	return best
 
 
-static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float) -> Vector3:
+## Zones rigides d'une structure qui suit le sol (tours, portes d'un rempart) :
+## rectangles orientés (repère local) → repère monde, avec la hauteur de pose de
+## chacun (le plus haut point du sol dessous).
+static func _zones(src: Array, field: BastideHeightField, xf: Transform3D) -> Array:
+	var out: Array = []
+	for z: Dictionary in src:
+		var c: Vector3 = xf * (z["c"] as Vector3)
+		var u3: Vector3 = xf.basis * (z["u"] as Vector3)
+		var u := Vector2(u3.x, u3.z).normalized()
+		if u == Vector2.ZERO:
+			continue
+		var v := Vector2(-u.y, u.x)
+		var hu: float = z["hu"]
+		var hv: float = z["hv"]
+		var h := -INF
+		for a in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+			for b in [-1.0, 0.0, 1.0]:
+				var q: Vector2 = Vector2(c.x, c.z) + u * (float(a) * hu * 0.7) + v * (float(b) * hv * 0.5)
+				h = maxf(h, field.height(q.x, q.y))
+		out.append({"c": Vector2(c.x, c.z), "u": u, "v": v, "hu": hu, "hv": hv, "h": h})
+	return out
+
+
+## Fondu des zones rigides : 1 dedans, 0 à ZONE_BLEND au-delà du bord.
+const ZONE_BLEND := 1.5
+
+
+static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float,
+		zones: Array = []) -> Vector3:
 	var w := xf * p
 	var g := field.height(w.x, w.z)
 	if mode == Mode.FOLLOW:
+		# Dans une zone rigide, la structure garde une seule hauteur de pose ; son
+		# pied, lui, descend toujours jusqu'au sol.
+		if p.y >= FOOT:
+			for z: Dictionary in zones:
+				var q := Vector2(w.x, w.z) - (z["c"] as Vector2)
+				var da := absf(q.dot(z["u"])) - float(z["hu"])
+				var db := absf(q.dot(z["v"])) - float(z["hv"])
+				var d := Vector2(maxf(da, 0.0), maxf(db, 0.0)).length()
+				if d < ZONE_BLEND:
+					g = lerpf(g, z["h"], 1.0 - smoothstep(0.0, ZONE_BLEND, d))
+					break
 		w.y += g
 	else:
 		w.y += lift
@@ -107,15 +147,17 @@ static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: T
 	return inv * w
 
 
-static func _points(pts: PackedVector3Array, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float) -> PackedVector3Array:
+static func _points(pts: PackedVector3Array, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float,
+		zones: Array = []) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	out.resize(pts.size())
 	for i in pts.size():
-		out[i] = _move(pts[i], field, xf, inv, mode, lift)
+		out[i] = _move(pts[i], field, xf, inv, mode, lift, zones)
 	return out
 
 
-static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float) -> ArrayMesh:
+static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, inv: Transform3D, mode: int, lift: float,
+		zones: Array = []) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	var cpu: Array = []
 	for s in src.get_surface_count():
@@ -124,7 +166,7 @@ static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, in
 		if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 			continue
 		var before: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var after := _points(before, field, xf, inv, mode, lift)
+		var after := _points(before, field, xf, inv, mode, lift, zones)
 		arr[Mesh.ARRAY_VERTEX] = after
 		# Soubassement : les sommets du pied descendus jusqu'au sol sont marqués
 		# (alpha de couleur à 0) pour que le shader pierre y dessine un appareillage de

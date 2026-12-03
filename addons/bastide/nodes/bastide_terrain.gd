@@ -105,7 +105,7 @@ var height_texture: ImageTexture
 
 ## Côté d'un morceau de maillage du sol, en cases : un étang ne reconstruit que
 ## les morceaux qu'il touche.
-const CHUNK := 32
+const CHUNK := 64
 ## Pas de la grille grossière qui porte l'ombre du relief.
 const SHADOW_STEP := 4
 

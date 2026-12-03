@@ -13,7 +13,7 @@ extends BastideStructure
 ## En jeu : set_points().
 
 ## Largeur. 0 = celle du style (volet Garden).
-@export_range(0.0, 4.0, 0.05, "suffix:m") var width := 0.0:
+@export_range(0.0, 8.0, 0.05, "or_greater", "suffix:m") var width := 0.0:
 	set(value):
 		width = value
 		queue_rebuild()
@@ -83,3 +83,8 @@ func describe() -> Dictionary:
 	if center.size() < 2:
 		return {}
 	return {"kind": "path", "points": _to_world(center), "width": get_width()}
+
+
+## Vu de loin, le chemin rejoint l'objet fusionné de son quartier (BastideCityLod).
+func wants_far_mesh() -> bool:
+	return true

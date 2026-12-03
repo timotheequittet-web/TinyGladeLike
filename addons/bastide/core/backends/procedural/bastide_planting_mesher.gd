@@ -349,13 +349,18 @@ static func build_garden(ctx: BastideGardenContext, seed: int, style: BastideSty
 	if mb.triangle_count == 0 and result.instances.is_empty():
 		return result
 	result.mesh = mb.commit(BastideGardenMesher.materials(style))
+	# Galets et plantes basses de toute la ville : leur ombre ne se voit guère et
+	# coûtait des millions de triangles (quatre cascades d'ombre).
+	result.mesh_shadow = false
 	result.stats = {"triangles": mb.triangle_count, "plants": (pl["items"] as Array).size(), "curbs": (pl["curbs"] as Array).size()}
 	return result
 
 
 ## Distance (m) jusqu'à laquelle les fleurs et buissons des jardins restent affichés
 ## (un groupe couvre tout le jardin : on la prend large).
-const GARDEN_PLANT_RANGE := 140.0
+const GARDEN_PLANT_RANGE := 70.0
+## Taille des cases des groupes d'instances du jardin (m).
+const GARDEN_CHUNK := 40.0
 
 
 ## Plantes confiées au kit nature (arbres, buissons, hortensias, fougères) : posées en instances
@@ -380,6 +385,9 @@ static func kit_split(items: Array, gs: BastideGardenStyle, result: BastideBuild
 	var add := func(gkey: String, m: Mesh, mat: Material, xf: Transform3D, shadow: int) -> void:
 		if m == null:
 			return
+		# Groupes par case : un seul groupe pour toute une ville serait toujours « à
+		# portée » (sa boîte couvre tout) et dessinerait chaque fougère à chaque image.
+		gkey += "@%d,%d" % [floori(xf.origin.x / GARDEN_CHUNK), floori(xf.origin.z / GARDEN_CHUNK)]
 		if not groups.has(gkey):
 			var kind := gkey.get_slice("/", 0)
 			var vr: Vector2 = ranges.get(kind, ranges["plant"] if kind != "trunk" else Vector2.ZERO)

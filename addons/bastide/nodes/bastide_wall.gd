@@ -73,8 +73,10 @@ func describe() -> Dictionary:
 	var spec := build_spec()
 	if spec.points.size() < 2:
 		return {}
-	return {"kind": "wall", "points": _to_world(spec.points), "closed": spec.closed,
-		"thickness": get_effective_style().get_wall_style().thickness}
+	var ws := get_effective_style().get_wall_style()
+	var h := spec.height if spec.height > 0.0 else ws.height
+	var th := BastideWallGenerator.castle_profile(h, ws).y * 2.0 if BastideWallGenerator.is_castle(h, ws) else ws.thickness
+	return {"kind": "wall", "points": _to_world(spec.points), "closed": spec.closed, "thickness": th}
 
 
 func build_spec() -> BastideWallSpec:

@@ -9,6 +9,18 @@ extends RefCounted
 const EndKind := BastideWallLayout.EndKind
 
 
+## Un haut mur (≥ FORTRESS_HEIGHT) d'un style à petit toit de tuiles devient un
+## rempart de château japonais.
+static func is_castle(height: float, ws: BastideWallStyle) -> bool:
+	return height >= BastideWallMesher.FORTRESS_HEIGHT and ws.cap_roof
+
+
+## (demi-largeur au sommet des pierres, demi-largeur au pied, hauteur du haut des pierres).
+static func castle_profile(height: float, ws: BastideWallStyle) -> Vector3:
+	var half_top := clampf(height * 0.085, 0.8, 1.3)
+	return Vector3(half_top, half_top + height * 0.26, height - clampf(height * 0.16, 1.5, 2.0))
+
+
 static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallLayout:
 	var ws := style.get_wall_style()
 	var layout := BastideWallLayout.new()
@@ -23,13 +35,25 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 	if ws.body_kind == BastideWallStyle.BodyKind.PLASTER:
 		layout.plaster_from = minf(ws.plinth_height, layout.height - 0.2)
 		layout.plaster_color = ws.plaster_color.lerp(ws.plaster_color_alt, BastideRng.randf_at(spec.seed, "plaster"))
+	if is_castle(layout.height, ws):
+		# Rempart japonais : gros blocs en éventail, puis mur blanc à petit toit.
+		var prof := castle_profile(layout.height, ws)
+		layout.castle = true
+		layout.half_top = prof.x
+		layout.half_base = prof.y
+		layout.stone_top = prof.z
+		layout.dobei_half = maxf(ws.thickness * 0.5, 0.3)
+		layout.top_amplitude = minf(layout.top_amplitude, 0.03)
+		layout.plaster_from = layout.stone_top
+		layout.plaster_color = ws.plaster_color_alt.lerp(Color(0.96, 0.95, 0.92), 0.6)
+		layout.stone_scale = clampf(layout.height * 0.06, 0.45, 0.8) / maxf(ws.course_height, 0.05)
 	if ws.cap_roof:
 		layout.cap_roof = true
 		layout.cap_overhang = ws.cap_overhang
 		layout.cap_tan = tan(deg_to_rad(ws.cap_pitch))
 		# Pour les collisions et les piliers : le petit toit tient lieu de chaperon.
 		layout.coping_overhang = ws.cap_overhang
-		layout.coping_thickness = (layout.half_top + ws.cap_overhang) * layout.cap_tan + 0.2
+		layout.coping_thickness = (layout.top_half() + ws.cap_overhang) * layout.cap_tan + 0.2
 
 	var clean := BastidePathSanitizer.sanitize(spec.points, spec.closed, ws.min_segment)
 	var pts: PackedVector3Array = clean.points
@@ -167,7 +191,7 @@ static func generate(spec: BastideWallSpec, style: BastideStyle) -> BastideWallL
 		if k == EndKind.PILLAR:
 			layout.pillars.append({"pos": pts[i], "dir": d, "width": pillar_w, "s": cum[i], "top": 0.0})
 		if turns[i] > 0.0:
-			layout.corners.append({"pos": pts[i], "s": cum[i], "angle_deg": rad_to_deg(turns[i]), "pillar": k == EndKind.PILLAR})
+			layout.corners.append({"pos": pts[i], "s": cum[i], "angle_deg": rad_to_deg(turns[i]), "pillar": k == EndKind.PILLAR, "dir": d})
 
 	# --- Tronçons ----------------------------------------------------------
 	for bi in breaks.size() - 1:
@@ -314,7 +338,7 @@ static func _courses_and_stones(layout: BastideWallLayout, spec: BastideWallSpec
 	if is_finite(layout.plaster_from):
 		# Corps enduit : assises de pierre seulement dans le soubassement, la dernière
 		# s'arrêtant pile sous l'enduit.
-		var count := maxi(1, roundi((layout.plaster_from - y) / ws.course_height))
+		var count := maxi(1, roundi((layout.plaster_from - y) / (ws.course_height * layout.stone_scale)))
 		for k in count:
 			var t := float(k + 1) / count
 			var jitter := BastideRng.signed_at(spec.seed, "course", k) * 0.12 / count if k < count - 1 else 0.0
@@ -340,7 +364,8 @@ static func _courses_and_stones(layout: BastideWallLayout, spec: BastideWallSpec
 					first = ws.stone_length_max * 1.05 if (row + side_i) % 2 == 0 else ws.stone_length_min * 1.1
 				var key := BastideRng.combine(BastideRng.combine(run.index, side_i), row)
 				var lengths := BastideDistributor.split_lengths(spec.seed, "stone", key, run.length(),
-					ws.stone_length_min, ws.stone_length_max, first)
+					ws.stone_length_min * layout.stone_scale, ws.stone_length_max * layout.stone_scale,
+					first * layout.stone_scale if first > 0.0 else first)
 				var acc: float = run.s0
 				for li in lengths.size():
 					var sa: float = acc

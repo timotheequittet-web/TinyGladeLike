@@ -13,7 +13,9 @@ extends Node3D
 ##             "plants" (massif ; un seul point = un arbre) ou "terrace" (terrasse
 ##             de bois ; contre une maison, un engawa), "forest" (forêt) ou
 ##             "pond" (jardin d'eau : étang creusé dans le relief),
-##             "farm" (cultures : potager, rizière en terrasses, champ de thé)
+##             "farm" (cultures : potager, rizière en terrasses, champ de thé),
+##             "statue" (statue sur socle : [centre, regard], height, civ, variant),
+##             "keep" (donjon de château : [centre, façade], storeys)
 ##   points  : PackedVector3Array, en coordonnées du chantier (points de contrôle
 ##             du mur, angles de la maison). Chantier à l'origine = coordonnées monde.
 ##   closed  : bool (murs : enceinte fermée)
@@ -26,7 +28,14 @@ extends Node3D
 ##   entry   : int (terrasses, facultatif : côté des marches, -1 = automatique)
 ##   pond_kind : int (étangs : BastidePondBuilder.Kind, jardin / onsen / mare)
 ##   farm_kind : int (champs : BastideFarmBuilder.Kind, potager / rizière / thé)
+##   width   : float (chemins, facultatif : largeur ; large = escaliers monumentaux)
+##   civ     : String (statues : dossier kit/statues/<civ>/ des modèles .glb)
 ##   style   : chemin du .tres de style
+
+## Maisons lointaines fusionnées par quartier (voir BastideCityLod).
+@export var city_lod := true
+## Groupes d'arbres et de plantes de toutes les forêts réunis par case (BastideInstanceBatch).
+@export var batch_instances := true
 
 signal structure_added(id: int)
 signal structure_changed(id: int)
@@ -66,6 +75,16 @@ var _live := {}  # id -> true : structures en cours de geste (voir end_live)
 
 
 func _ready() -> void:
+	if city_lod and get_node_or_null(^"Quartiers") == null:
+		var lod := BastideCityLod.new()
+		lod.name = "Quartiers"
+		lod.site = self
+		add_child(lod)
+	if batch_instances and get_node_or_null(^"Bois") == null:
+		var batch := BastideInstanceBatch.new()
+		batch.name = "Bois"
+		batch.site = self
+		add_child(batch)
 	if auto_garden and garden == null:
 		garden = BastideGarden.new()
 		garden.name = "Jardin"
@@ -76,7 +95,34 @@ func _ready() -> void:
 
 ## Voisinage de tout le chantier (pour placer un torii, par exemple), en
 ## coordonnées du chantier.
+## Contexte (descriptions de toutes les structures), gardé en cache : le décor
+## autour de la caméra (lisière, herbe) le demande souvent et le recalculer coûte
+## cher dans une grande ville. Invalidé à chaque création, modification, aperçu,
+## suppression ou régénération de structure.
+var _ctx_cache: BastideGardenContext
+
+
+func invalidate_context() -> void:
+	_ctx_cache = null
+
+
+func _watch_node(node: BastideStructure) -> void:
+	if not node.rebuilt.is_connected(_on_node_rebuilt):
+		node.rebuilt.connect(_on_node_rebuilt)
+
+
+func _on_node_rebuilt(_stats: Dictionary) -> void:
+	_ctx_cache = null
+
+
 func context() -> BastideGardenContext:
+	if _ctx_cache != null:
+		return _ctx_cache
+	_ctx_cache = _context_now()
+	return _ctx_cache
+
+
+func _context_now() -> BastideGardenContext:
 	var entries: Array = []
 	var to_local := global_transform.affine_inverse() if is_inside_tree() else Transform3D.IDENTITY
 	for id in _nodes:
@@ -132,6 +178,7 @@ static func copy_record(rec: Dictionary) -> Dictionary:
 ## animate : pousse depuis le sol à la création, s'enfonce à la suppression,
 ## petit tassement à la modification.
 func apply_record(id: int, rec: Variant, animate := true) -> void:
+	_ctx_cache = null
 	if rec == null:
 		_remove(id, animate)
 		return
@@ -142,6 +189,7 @@ func apply_record(id: int, rec: Variant, animate := true) -> void:
 		_nodes[id] = node
 		_records[id] = r
 		_next_id = maxi(_next_id, id + 1)
+		_watch_node(node)
 		add_child(node)
 		configure(node, r)
 		node.generate_collision = true
@@ -181,6 +229,7 @@ func move_live(ids: Array, recs: Array, delta: Transform3D) -> void:
 		_records[id] = copy_record(recs[i])
 		node.transform = delta * node.transform
 		_live[id] = true
+		_ctx_cache = null
 		structure_previewed.emit(id)
 
 
@@ -193,6 +242,7 @@ func reshape_live(id: int, rec: Dictionary) -> void:
 	node.live_edit = true
 	configure(node, _records[id])
 	_live[id] = true
+	_ctx_cache = null
 	structure_previewed.emit(id)
 
 
@@ -228,6 +278,8 @@ func adopt(id: int, node: BastideStructure, rec: Dictionary) -> void:
 	_nodes[id] = node
 	_records[id] = r
 	_next_id = maxi(_next_id, id + 1)
+	_ctx_cache = null
+	_watch_node(node)
 	configure(node, r)
 	node.generate_collision = true
 	node.collision_layer = structure_layer
@@ -285,6 +337,12 @@ func make_node(rec: Dictionary) -> BastideStructure:
 		"plateau":
 			node = BastidePlateau.new()
 			node.name = "Palier"
+		"statue":
+			node = BastideStatue.new()
+			node.name = "Statue"
+		"keep":
+			node = BastideKeep.new()
+			node.name = "Donjon"
 		_:
 			node = BastideWall.new()
 			node.name = "Mur"
@@ -333,7 +391,29 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var closed := bool(rec.get("closed", false))
 		w.set_points(BastideStroke.wall_path(local, closed, st.get_wall_style().station_spacing), closed)
 	elif node is BastidePath:
-		(node as BastidePath).set_points(BastideStroke.wall_path(local, false, 0.4))
+		var pa := node as BastidePath
+		var pw := float(rec.get("width", 0.0))
+		if not is_equal_approx(pa.width, pw):
+			pa.width = pw
+		pa.set_points(BastideStroke.wall_path(local, false, 0.4))
+	elif node is BastideStatue:
+		var su := node as BastideStatue
+		var sh := float(rec.get("height", 9.0))
+		if not is_equal_approx(su.height, sh):
+			su.height = sh
+		var civ := String(rec.get("civ", ""))
+		if su.civilisation != civ:
+			su.civilisation = civ
+		var sv := int(rec.get("variant", 0))
+		if su.variant != sv:
+			su.variant = sv
+		su.set_points(local)
+	elif node is BastideKeep:
+		var kp := node as BastideKeep
+		var ks := int(rec.get("storeys", 5))
+		if kp.storeys != ks:
+			kp.storeys = ks
+		kp.set_points(local)
 	elif node is BastideFence:
 		var fe := node as BastideFence
 		var closed := bool(rec.get("closed", false))
@@ -355,6 +435,13 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var fk := int(rec.get("forest_kind", 0))
 		if int(fo.forest_kind) != fk:
 			fo.forest_kind = fk
+		# Bosquets de ville : arbres plus petits, plus ou moins serrés.
+		var ts := float(rec.get("tree_scale", 1.0))
+		if not is_equal_approx(fo.tree_scale, ts):
+			fo.tree_scale = ts
+		var dn := float(rec.get("density", 1.0))
+		if not is_equal_approx(fo.density, dn):
+			fo.density = dn
 		fo.set_footprint(local)
 	elif node is BastidePond:
 		var po := node as BastidePond
@@ -369,6 +456,12 @@ func configure(node: BastideStructure, rec: Dictionary) -> void:
 		var lv := float(rec.get("level", NAN))
 		if not is_nan(lv) and (is_nan(pl.level) or not is_equal_approx(pl.level, lv)):
 			pl.level = lv
+		var sl := float(rec.get("slope", 0.0))
+		if not is_equal_approx(pl.slope, sl):
+			pl.slope = sl
+		var sr := float(rec.get("reach", 20.0))
+		if not is_equal_approx(pl.slope_reach, sr):
+			pl.slope_reach = sr
 		pl.set_footprint(local)
 	elif node is BastideFarm:
 		var fa := node as BastideFarm
@@ -507,12 +600,27 @@ func _linked_houses(house: Dictionary) -> Dictionary:
 	var hp: PackedVector3Array = house.get("points", PackedVector3Array())
 	if hp.size() < 3:
 		return {"doors": doors, "polys": polys}
+	# Maison de ville (« mitoyen ») : le mur commun reste plein, pas de passage.
+	var party := bool(house.get("mitoyen", false))
+	var box := AABB(hp[0], Vector3.ZERO)
+	for v in hp:
+		box = box.expand(v)
+	box = box.grow(0.5)
 	for id in _records:
 		var o: Dictionary = _records[id]
 		if o.get("kind", "") != "house" or o == house:
 			continue
 		var op: PackedVector3Array = o["points"]
-		if op == hp:
+		if op == hp or op.is_empty():
+			continue
+		# Loin : inutile de comparer les murs un à un (une ville compte des centaines
+		# de maisons).
+		var obox := AABB(op[0], Vector3.ZERO)
+		for v in op:
+			obox = obox.expand(v)
+		obox.position.y = box.position.y
+		obox.size.y = box.size.y
+		if not box.intersects(obox):
 			continue
 		var linked := false
 		for i in hp.size():
@@ -535,7 +643,8 @@ func _linked_houses(house: Dictionary) -> Dictionary:
 				var t1 := minf(L, maxf((c - a).dot(dir), (d - a).dot(dir)))
 				if t1 - t0 < 2.0:
 					continue
-				doors.append(Vector2(i, snappedf((t0 + t1) * 0.5 / L, 0.01)))
+				if not party:
+					doors.append(Vector2(i, snappedf((t0 + t1) * 0.5 / L, 0.01)))
 				linked = true
 		if linked:
 			polys.append(op)
@@ -618,6 +727,7 @@ func _remove(id: int, animate: bool) -> void:
 		_sync_engawa_doors()
 	if node == null:
 		return
+	_ctx_cache = null
 	structure_removed.emit(id)
 	# Les voisins (jardin, clôtures, chemins) l'oublient tout de suite.
 	node.context_enabled = false
@@ -643,6 +753,8 @@ func _rise(node: BastideStructure) -> void:
 		var tw := node.create_tween().set_parallel()
 		tw.tween_property(node, "scale:y", 1.0, rise_time).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 		tw.tween_property(node, "mesh_transparency", 0.0, rise_time * 0.5).set_trans(Tween.TRANS_SINE)
+		# Sortie de terre finie : le contexte (décrit à l'échelle) est à refaire.
+		tw.tween_callback(invalidate_context).set_delay(rise_time + 0.01)
 		tw.tween_callback(func() -> void: node.mesh_casts_shadow = true).set_delay(rise_time * 0.3)
 		var id := id_of(node)
 		if id >= 0:

@@ -218,10 +218,39 @@ func _process(_delta: float) -> void:
 	if _lod_timer <= 0.0 or nc != _near_cell or fc != _far_cell:
 		_lod_timer = 0.15
 		_update_lods(c)
+	_follow_mask(c)
 	if _mask_dirty:
 		_mask_dirty = false
 		_canvas.queue_redraw()
 		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## Le masque suit le centre de l'herbe (par pas de MASK_STEP m) : une grande ville
+## dépasse vite la zone de départ, et au-delà les routes se couvraient d'herbe.
+## L'herbe ne pousse qu'à far_radius du centre : une zone fixe autour suffit.
+const MASK_STEP := 8.0
+
+func _follow_mask(c: Vector3) -> void:
+	var half := mask_rect.size * 0.5
+	var pos := Vector2(roundf(c.x / MASK_STEP) * MASK_STEP, roundf(c.z / MASK_STEP) * MASK_STEP) - half
+	if pos.is_equal_approx(mask_rect.position):
+		return
+	mask_rect.position = pos
+	_mask_dirty = true
+	# Les shaders ne prennent la nouvelle zone qu'une fois le masque redessiné,
+	# sinon l'herbe clignoterait une image sur les routes.
+	var v := Vector4(pos.x, pos.y, mask_rect.size.x, mask_rect.size.y)
+	_apply_rect_after_draw(v)
+
+
+func _apply_rect_after_draw(v: Vector4) -> void:
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree() or not Vector2(v.x, v.y).is_equal_approx(mask_rect.position):
+		return
+	for m: ShaderMaterial in [_near_mat, _far_mat]:
+		if m:
+			m.set_shader_parameter("mask_rect", v)
 
 
 ## Chaque tuile prend le plus petit maillage qui contient encore tous les brins que
@@ -270,12 +299,21 @@ func _eye() -> Vector3:
 	return global_position + Vector3(0, 20, 0)
 
 
+## Centre de l'herbe : vers le point regardé, mais jamais à plus d'un demi-rayon
+## de la caméra. Centrée sur la cible seule, l'herbe manquait au pied de la caméra
+## dès qu'on reculait (on ne la voyait que « là où on regarde »).
 func _center() -> Vector3:
-	if camera is BastideOrbitCamera:
-		return (camera as BastideOrbitCamera).target
-	if camera:
-		return camera.global_position
-	return global_position
+	if camera == null:
+		return global_position
+	var eye := camera.global_position
+	var look := (camera as BastideOrbitCamera).target if camera is BastideOrbitCamera \
+			else eye - camera.global_transform.basis.z * near_radius
+	var flat := Vector2(look.x - eye.x, look.z - eye.z)
+	var lim := near_radius * radius_scale * 0.5
+	if flat.length() <= lim:
+		return look
+	flat = flat.normalized() * lim
+	return Vector3(eye.x + flat.x, look.y, eye.z + flat.y)
 
 
 func _place(tiles: Array[MeshInstance3D], offsets: Array[Vector2], cell: Vector2i, size: float) -> void:

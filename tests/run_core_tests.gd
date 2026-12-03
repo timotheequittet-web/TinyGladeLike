@@ -1409,6 +1409,22 @@ func _test_wall_steps() -> void:
 	for k in by_step:
 		level = level and by_step[k][1] - by_step[k][0] < 0.02
 	check(level, "redans : faîte horizontal sur chaque palier")
+	# Le pied ne flotte jamais : sous chaque tranche, le bas du mur est sous le sol.
+	var lows := {}
+	for s in res.mesh.get_surface_count():
+		for v: Vector3 in BastideDrape.surface_arrays(res.mesh, s)[Mesh.ARRAY_VERTEX]:
+			var bi := floori((v.x + 8.0) / 0.5)
+			lows[bi] = minf(lows.get(bi, INF), v.y - f.height(v.x, v.z))
+	var buried := true
+	for bi: int in lows:
+		buried = buried and lows[bi] < -0.2
+	check(buried, "redans : le pied de chaque palier est enterré, jamais en l'air")
+	# Sur une pente qui monte, chaque palier est plus haut que le précédent.
+	var hs: PackedFloat32Array = BastideDrape._steps(res.anchors["steps"], f, Transform3D.IDENTITY)["h"]
+	var rising := hs.size() >= 3
+	for i in range(1, hs.size()):
+		rising = rising and hs[i] > hs[i - 1]
+	check(rising, "redans : les paliers suivent le sens de la pente")
 
 
 func _test_terrain() -> void:

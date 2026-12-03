@@ -242,7 +242,7 @@ const STEP_TOL := 0.35
 ## Longueur minimale d'un palier (m).
 const STEP_MIN := 3.0
 ## Pas de redan près des angles, piliers et portails (m) : le portail garde un bout de mur plat de chaque côté.
-const STEP_KEEP_OUT := 1.5
+const STEP_KEEP_OUT := 0.8
 ## Jour entre deux paliers : le bout du palier haut le cache, et chaque sommet
 ## reste sans ambiguïté rattaché à son palier au moment de la pose.
 const STEP_GAP := 0.02

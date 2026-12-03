@@ -108,6 +108,8 @@ func _run() -> void:
 	for id in site.ids():
 		var n := site.node_of(id)
 		print(id, " ", site.get_record(id).get("kind"), " ", n.last_stats if n else {})
+	if OS.get_environment("PROBE_WALL") != "":
+		_probe_wall(site.node_of(1003) as BastideWall)
 	if explore:
 		cam.set_process(true)
 		cam.look_at_from_position(Vector3(14, g + 14, 22), Vector3(0, g + 2, -2))
@@ -140,3 +142,27 @@ func _run() -> void:
 		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(v2[3] + ".png"))
 		print("capture ", v2[3])
 	quit()
+
+
+## PROBE_WALL=1 : sol et hauteur de pose de chaque palier du muret (vérification des redans).
+func _probe_wall(w: BastideWall) -> void:
+	var spec := w.build_spec()
+	spec.context = w.gather_context()
+	spec.ground = w._drape_field()
+	var xf := Transform3D(w.global_transform.basis.orthonormalized(), w.global_transform.origin)
+	spec.ground_xf = xf
+	var st := w.get_effective_style()
+	var layout := BastideWallGenerator.generate(spec, st)
+	var res := BastideWallMesher.build(layout, st, false)
+	var steps := BastideDrape._steps(res.anchors["steps"], spec.ground, xf)
+	print("PROBE redans ", layout.step_cuts, " longueur ", layout.length, " pose ", steps["h"])
+	for run in layout.runs:
+		var line := "PROBE tronçon %d s %.1f-%.1f palier %d sol :" % [run.index, run.s0, run.s1,
+			BastideWallGenerator.step_of(layout, (run.s0 + run.s1) * 0.5)]
+		for k in 6:
+			var p: Vector3 = xf * run.pos_at(lerpf(run.s0, run.s1, k / 5.0))
+			line += " (%.1f,%.1f)%.2f" % [p.x, p.z, spec.ground.height(p.x, p.z)]
+		print(line)
+	for g: Dictionary in layout.gates:
+		var c: Vector3 = xf * (((g.a as Vector3) + (g.b as Vector3)) * 0.5)
+		print("PROBE portail s %.1f-%.1f sol %.2f" % [g.s0, g.s1, spec.ground.height(c.x, c.z)])

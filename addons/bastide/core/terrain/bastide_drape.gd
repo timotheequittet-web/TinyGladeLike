@@ -120,9 +120,14 @@ static func _zones(src: Array, field: BastideHeightField, xf: Transform3D) -> Ar
 
 
 ## Paliers d'un muret (anchor « steps », voir BastideWallMesher) : la hauteur de
-## pose de chaque palier (le plus haut point du sol sous lui) et une grille des
-## stations pour retrouver vite le palier d'un sommet.
+## pose de chaque palier (le point le plus bas du sol sous lui : le palier ne
+## flotte jamais, il s'enterre un peu côté haut) et une grille des stations pour
+## retrouver vite le palier d'un sommet.
 const STEP_CELL := 2.0
+## Profondeur du pied d'un palier sous le point le plus bas de son sol (m).
+const STEP_FOOT := 0.5
+## Bas des assises d'un mur généré à plat (BastideWallLayout.footing).
+const FOOTING_LOW := -0.25
 
 
 static func _steps(src: Dictionary, field: BastideHeightField, xf: Transform3D) -> Dictionary:
@@ -131,13 +136,13 @@ static func _steps(src: Dictionary, field: BastideHeightField, xf: Transform3D) 
 	var count: int = src["count"]
 	var h := PackedFloat32Array()
 	h.resize(count)
-	h.fill(-INF)
+	h.fill(INF)
 	var probes: PackedVector3Array = src["probes"]
 	var pg: PackedInt32Array = src["probe_group"]
 	for i in probes.size():
 		var w := xf * probes[i]
 		var k := clampi(pg[i], 0, count - 1)
-		h[k] = maxf(h[k], field.height(w.x, w.z))
+		h[k] = minf(h[k], field.height(w.x, w.z))
 	var st := PackedVector2Array()
 	var grid := {}
 	var stations: PackedVector3Array = src["stations"]
@@ -150,7 +155,7 @@ static func _steps(src: Dictionary, field: BastideHeightField, xf: Transform3D) 
 			grid[key] = PackedInt32Array()
 		(grid[key] as PackedInt32Array).append(i)
 	for k in count:
-		if h[k] == -INF:
+		if h[k] == INF:
 			h[k] = 0.0
 	return {"h": h, "st": st, "group": src["group"], "grid": grid}
 
@@ -192,11 +197,12 @@ static func _move(p: Vector3, field: BastideHeightField, xf: Transform3D, inv: T
 	var w := xf * p
 	var g := field.height(w.x, w.z)
 	if not steps.is_empty():
-		# Muret en paliers : tout le palier à une seule hauteur, d'aplomb ; seul
-		# le pied descend jusqu'au sol.
-		w.y += _step_height(Vector2(w.x, w.z), steps)
+		# Muret en paliers : tout le palier à une seule hauteur, d'aplomb, posé sur
+		# le point le plus bas de son sol ; le pied s'enfonce de STEP_FOOT sous ce point.
+		var hs := _step_height(Vector2(w.x, w.z), steps)
+		w.y += hs
 		if p.y < FOOT:
-			w.y = minf(w.y, (xf * p).y + g - SINK)
+			w.y = minf(w.y, (xf * p).y - p.y + hs - STEP_FOOT + maxf(p.y - FOOTING_LOW, 0.0))
 	elif mode == Mode.FOLLOW:
 		# Dans une zone rigide, la structure garde une seule hauteur de pose ; son
 		# pied, lui, descend toujours jusqu'au sol.
@@ -242,17 +248,13 @@ static func _mesh(src: ArrayMesh, field: BastideHeightField, xf: Transform3D, in
 		# Soubassement : les sommets du pied descendus jusqu'au sol sont marqués
 		# (alpha de couleur à 0) pour que le shader pierre y dessine un appareillage de
 		# pierres sèches au lieu d'un pan étiré.
-		if (mode == Mode.RIGID or not steps.is_empty()) and arr[Mesh.ARRAY_COLOR] is PackedColorArray:
+		if mode == Mode.RIGID and steps.is_empty() and arr[Mesh.ARRAY_COLOR] is PackedColorArray:
 			var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
 			if cols.size() == before.size():
 				for i in before.size():
 					if before[i].y >= FOOT:
 						continue
-					var lv := lift
-					if not steps.is_empty():
-						var w := xf * before[i]
-						lv = _step_height(Vector2(w.x, w.z), steps)
-					if (before[i].y + lv) - after[i].y > SOCLE_MARK:
+					if (before[i].y + lift) - after[i].y > SOCLE_MARK:
 						cols[i].a = 0.0
 				arr[Mesh.ARRAY_COLOR] = cols
 		# Les canaux CUSTOM (vent, ombre…) gardent leur format : sans lui, leurs octets

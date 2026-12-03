@@ -526,7 +526,7 @@ static func _gate_box(g: Dictionary, u0: float, u1: float, v0: float, v1: float,
 
 ## Portail couvert (style japonais) : deux poteaux de bois sur pierres, poutre de
 ## liaison, petit toit de tuiles rondes à deux pentes un peu plus haut et plus
-## large que celui du mur, vantaux de planches ouverts contre le mur, seuil de pierre.
+## large que celui du mur, vantaux de planches ouverts contre le mur ; le passage reste libre.
 static func _roofed_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout: BastideWallLayout,
 		g: Dictionary, gi: int, ws: BastideWallStyle, with_collision: bool) -> void:
 	var w: float = g.width
@@ -568,9 +568,7 @@ static func _roofed_gate(mb: BastideMeshBuilder, col: BastideBuildResult, layout
 	_tiled_gable(mb, ridge, eave, -reach, reach, ws, key, tan_p, g.right, true, true)
 	if with_collision:
 		col.add_box(_gate_box(g, -reach, reach, -ho, ho, eave_y - 0.08, eave_y + rise))
-	# Seuil de pierre en travers du passage.
-	mb.add_block(ROLE_BODY, _gate_box(g, -pu + ps + 0.02, pu - ps - 0.02, -0.24, 0.24, -0.08, 0.07), 0.035, 0.015,
-			stone.lightened(0.03), mortar.lerp(stone, 0.4))
+	# Pas de seuil en travers : le chemin passe librement, au niveau du sol.
 	# Vantaux de planches, grands ouverts contre le mur, d'un côté tiré par la seed.
 	if ws.gate_leaves:
 		var side := 1.0 if BastideRng.unit(BastideRng.combine(key, 3)) < 0.5 else -1.0

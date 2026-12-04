@@ -494,7 +494,7 @@ func engawa_doors(house: Dictionary, main_door := Vector3.INF) -> Array:
 				var qq := Vector2(q.x, q.z)
 				if qq.distance_to(Geometry2D.get_closest_point_to_segment(qq, a, b)) < BastideTerraceRules.HOUSE_GAP + 0.35:
 					counts[i] = int(counts.get(i, 0)) + 1
-		if main_door != Vector3.INF and _near_poly(main_door, tp, 0.9):
+		if main_door != Vector3.INF and _door_faces(main_door, hp, tp):
 			continue
 		for i: int in counts:
 			if counts[i] < 2:
@@ -527,6 +527,34 @@ func _hugging_terraces(house: Dictionary) -> Array:
 		if near >= 2:
 			out.append(tp)
 	return out
+
+
+## Vrai si la terrasse est DEVANT la porte (le milieu de la porte, avancé hors de la
+## façade, tombe sur elle) : elle sert alors d'entrée. Une terrasse qui passe juste à
+## côté de la porte la laisse où elle est.
+static func _door_faces(door: Vector3, house: PackedVector3Array, terrace: PackedVector3Array) -> bool:
+	var q := Vector2(door.x, door.z)
+	var hp := PackedVector2Array()
+	for v in house:
+		hp.append(Vector2(v.x, v.z))
+	var tp := PackedVector2Array()
+	for v in terrace:
+		tp.append(Vector2(v.x, v.z))
+	if hp.size() < 3 or tp.size() < 3:
+		return false
+	var best := INF
+	var n := Vector2.ZERO
+	for i in hp.size():
+		var a := hp[i]
+		var b := hp[(i + 1) % hp.size()]
+		var d := q.distance_to(Geometry2D.get_closest_point_to_segment(q, a, b))
+		if d < best and a.distance_to(b) > 1e-3:
+			best = d
+			var e := (b - a).normalized()
+			n = Vector2(e.y, -e.x)
+	if Geometry2D.is_point_in_polygon(q + n * 0.1, hp):
+		n = -n
+	return Geometry2D.is_point_in_polygon(q + n * (BastideTerraceRules.HOUSE_GAP + 0.4), tp)
 
 
 static func _near_poly(p: Vector3, poly: PackedVector3Array, dist: float) -> bool:
@@ -574,7 +602,7 @@ func _set_engawa_doors(b: BastideBuilding, rec: Dictionary) -> void:
 	var aligned := Vector2(-1, -1)
 	if main != Vector3.INF:
 		for tp: PackedVector3Array in only_terraces:
-			if not _near_poly(main, tp, 0.9):
+			if not _door_faces(main, hp, tp):
 				continue
 			var best := -1
 			var best_d := INF

@@ -472,51 +472,30 @@ static func add_door_steps(result: BastideBuildResult, field: BastideHeightField
 			result.add_box(kk)
 	if mb.triangle_count == 0:
 		return
+	# Les marches forment leur propre surface, avec le matériau du corps : le corps,
+	# lui, peut être indexé (niveaux de détail faits sur le thread) et ne se complète
+	# pas sans tout casser (avant, les marches y étaient ajoutées et sautaient alors
+	# en silence : il ne restait devant la porte que le seuil étiré, sans marches).
 	var extra := mb.commit()
 	var mesh := result.mesh as ArrayMesh
-	var body := -1
+	var mat: Material = st.get_material()
 	for i in mesh.get_surface_count():
 		if mesh.surface_get_name(i) == String(BastideBuildingMesher.ROLE_BODY):
-			body = i
+			mat = mesh.surface_get_material(i)
 	var add: Array = extra.surface_get_arrays(0)
-	if body < 0:
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, add)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, st.get_material())
-		return
-	var arr := mesh.surface_get_arrays(body)
-	var mat := mesh.surface_get_material(body)
-	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var old_n := v.size()
-	var add_n: int = (add[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-	# Autres canaux par sommet (tangentes, données du shader) : complétés à zéro.
-	for i in arr.size():
-		if i == Mesh.ARRAY_VERTEX or i == Mesh.ARRAY_NORMAL or i == Mesh.ARRAY_COLOR or arr[i] == null:
-			continue
-		var a: Variant = arr[i]
-		if a is PackedFloat32Array or a is PackedByteArray or a is PackedVector2Array or a is PackedInt32Array:
-			if i == Mesh.ARRAY_INDEX or old_n == 0:
-				return
-			var per: int = a.size() / old_n
-			a.resize(a.size() + per * add_n)
-			arr[i] = a
-	var fmt := mesh.surface_get_format(body)
-	var flags := 0
-	for ch in 4:
-		var shift: int = Mesh.ARRAY_FORMAT_CUSTOM_BASE + ch * Mesh.ARRAY_FORMAT_CUSTOM_BITS
-		flags |= fmt & (Mesh.ARRAY_FORMAT_CUSTOM_MASK << shift)
-	var nn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-	var cc: PackedColorArray = arr[Mesh.ARRAY_COLOR]
-	v.append_array(add[Mesh.ARRAY_VERTEX])
-	nn.append_array(add[Mesh.ARRAY_NORMAL])
-	cc.append_array(add[Mesh.ARRAY_COLOR])
-	arr[Mesh.ARRAY_VERTEX] = v
-	arr[Mesh.ARRAY_NORMAL] = nn
-	arr[Mesh.ARRAY_COLOR] = cc
-	mesh.surface_remove(body)
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+	var cpu_ok := BastideDrape.cpu_ready(result)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, add)
+	if cpu_ok and mesh.has_meta(BastideDrape.CPU_ARRAYS):
+		(mesh.get_meta(BastideDrape.CPU_ARRAYS) as Array).append(add)
 	var o := mesh.get_surface_count() - 1
 	mesh.surface_set_material(o, mat)
-	mesh.surface_set_name(o, String(BastideBuildingMesher.ROLE_BODY))
+	mesh.surface_set_name(o, "door_steps")
+	# Niveaux de détail préparés sur le thread : le maillage final viendra d'eux
+	# (BastideMeshLod.finish), les marches doivent y être aussi.
+	if result.has_meta(BastideMeshLod.PENDING):
+		var im: ImporterMesh = result.get_meta(BastideMeshLod.PENDING)
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, add, [], {}, mat, "door_steps")
+	result.stats["door_steps"] = int(result.stats.get("door_steps", 0)) + mb.triangle_count
 
 
 ## Une maison reste d'aplomb : un soubassement rattrape la pente.

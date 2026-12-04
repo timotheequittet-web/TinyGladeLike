@@ -45,7 +45,7 @@ static func plan(points: PackedVector3Array, gs: BastideGardenStyle, ctx: Bastid
 		return out
 	if ctx != null:
 		# Retouchée à la main tout près d'une maison : elle s'y recolle.
-		rect = BastideTerraceRules.snap_to_house(rect, ctx, 0.5)["points"]
+		rect = BastideTerraceRules.snap_to_house(rect, ctx, 0.5, false)["points"]
 	var hside := BastideTerraceRules.house_side(rect, ctx) if ctx != null else -1
 	var esid := BastideTerraceRules.entry_side(rect, ctx, hside, entry)
 	var h := height if height > 0.0 else gs.terrace_height

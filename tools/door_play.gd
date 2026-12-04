@@ -55,22 +55,34 @@ func _run() -> void:
 	var engawa: int = ids[3]
 	var house := site.node_of(big) as BastideBuilding
 
-	print("L'engawa devant la porte principale sert d'entrée")
+	print("L'engawa à côté de la porte principale : la porte reste libre, l'engawa a la sienne")
 	check(site.get_record(engawa)["kind"] == "terrace", "l'engawa du hameau est là")
 	check(house.covered_by.size() == 1, "la maison sait qu'un engawa la touche")
-	check(house.extra_doors.is_empty(), "pas de porte en plus : l'engawa est devant la porte")
-	check(_doors(house).size() == 1, "une seule porte (%d)" % _doors(house).size())
+	check(house.extra_doors.size() == 1, "l'engawa ouvre sa propre porte")
+	check(_doors(house).size() == 2, "deux portes (%d)" % _doors(house).size())
 	var eg: PackedVector3Array = site.get_record(engawa)["points"]
 	var ec := BastideStroke.centroid(eg)
-	var dpos: Vector3 = house.transform * (_doors(house)[0]["pos"] as Vector3)
-	var dout: Vector3 = house.transform.basis * (_doors(house)[0]["out"] as Vector3)
-	var lateral := Vector3(ec.x - dpos.x, 0, ec.z - dpos.z)
-	lateral -= dout * lateral.dot(dout)
-	check(lateral.length() < 0.3, "la porte est centrée sur l'engawa (%.2f m)" % lateral.length())
-	# Entre le seuil et les planches, le promeneur a un sol sous les pieds.
+	var main_d: Dictionary = _doors(house).filter(func(d: Dictionary) -> bool: return d.get("main", true))[0]
+	var dpos: Vector3 = house.transform * (main_d["pos"] as Vector3)
+	var dout: Vector3 = house.transform.basis * (main_d["out"] as Vector3)
+	var tnode := site.node_of(engawa) as BastideTerrace
+	var trect: PackedVector3Array = tnode.last_anchors.get("rect", PackedVector3Array())
+	var tpoly := PackedVector2Array()
+	for p in trect:
+		var w := tnode.transform * p
+		tpoly.append(Vector2(w.x, w.z))
+	var front := dpos + dout * 0.9
+	check(not Geometry2D.is_point_in_polygon(Vector2(front.x, front.z), tpoly), "la porte principale n'est pas barrée par l'engawa")
+	var along := Vector3(-dout.z, 0, dout.x)
+	var gap := INF
+	for p in tpoly:
+		gap = minf(gap, absf((Vector3(p.x, 0, p.y) - dpos).dot(along)))
+	check(gap >= float(main_d["width"]) * 0.5 + BastideTerraceRules.DOOR_CLEAR - 0.05, "l'engawa garde toute sa place à côté (%.2f m du milieu de la porte)" % gap)
+	# Entre le seuil de la porte de l'engawa et les planches, le promeneur a un sol sous les pieds.
 	await physics_frame
 	await physics_frame
-	var probe := dpos + dout * 0.35
+	var ed: Dictionary = _doors(house).filter(func(d: Dictionary) -> bool: return not d.get("main", true))[0]
+	var probe: Vector3 = house.transform * (ed["pos"] as Vector3) + dout * 0.35
 	var q := PhysicsRayQueryParameters3D.create(probe + Vector3(0, 3, 0), probe + Vector3(0, -3, 0))
 	var hit := house.get_world_3d().direct_space_state.intersect_ray(q)
 	var floor_y: float = house.last_stats.get("terrain_lift", 0.0) + house.global_position.y
@@ -135,12 +147,13 @@ func _run() -> void:
 	await _settle_all()
 	check(int(site.get_record(big).get("door", -1)) == old_side, "Ctrl+Z remet la porte")
 
-	print("Sans l'engawa, la porte principale retrouve ses marches")
-	check(house.extra_doors.is_empty() and _doors(house).size() == 1, "retour à une seule porte")
+	print("Sans l'engawa, plus de porte en plus")
+	check(house.extra_doors.size() == 1 and _doors(house).size() == 2, "retour aux deux portes")
 	tool.select(engawa)
 	tool.delete_selected()
 	await _settle_all()
 	check(house.covered_by.is_empty(), "plus rien devant la maison")
+	check(house.extra_doors.is_empty() and _doors(house).size() == 1, "une seule porte")
 	tool.undo()
 	await _settle_all()
 	check(house.covered_by.size() == 1, "Ctrl+Z remet l'engawa")

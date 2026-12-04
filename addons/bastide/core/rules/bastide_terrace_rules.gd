@@ -131,7 +131,12 @@ static func facade_axis(p: Vector3, ctx: BastideGardenContext, radius := 3.0) ->
 
 ## Colle un rectangle tiré près d'une maison contre sa façade (engawa).
 ## Renvoie {points, engawa (bool)}.
-static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, snap := HOUSE_SNAP) -> Dictionary:
+## `avoid_doors` : au tracé, la terrasse s'arrête avant toute porte de la façade. À la
+## reconstruction (BastideTerraceMesher.plan), une porte tout entière devant elle est
+## celle qui s'est centrée sur la terrasse pour s'ouvrir dessus : on la garde ; seule
+## une porte à cheval sur un bout coupe encore la terrasse.
+static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, snap := HOUSE_SNAP,
+		avoid_doors := true) -> Dictionary:
 	var f := find_facade(rect, ctx, snap)
 	if f.is_empty():
 		return {"points": rect, "engawa": false}
@@ -168,6 +173,8 @@ static func snap_to_house(rect: PackedVector3Array, ctx: BastideGardenContext, s
 		var du := (d2 - p).dot(t)
 		var hw: float = float(door.get("width", 1.5)) * 0.5 + DOOR_CLEAR
 		if umax <= du - hw or umin >= du + hw:
+			continue
+		if not avoid_doors and du - hw >= umin and du + hw <= umax:
 			continue
 		var left := (du - hw) - umin
 		var right := umax - (du + hw)

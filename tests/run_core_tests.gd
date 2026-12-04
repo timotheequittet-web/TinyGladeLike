@@ -66,6 +66,7 @@ func _init() -> void:
 	_test_house_push_out()
 	_test_terrace_build()
 	_test_terrace_on_slope()
+	_test_door_steps_indexed()
 	_test_terrace_neighbours()
 	_test_kit_trees()
 	_test_forest()
@@ -1295,6 +1296,52 @@ func _test_terrace_on_slope() -> void:
 				post_stone_ok = false
 				bad = p
 	check(post_stone_ok, "sous le plancher, rien que des pierres d'assise au ras du sol : aucune marche n'y passe %s" % bad)
+
+
+func _test_door_steps_indexed() -> void:
+	print("Marches de porte : elles se posent même sur un corps indexé (niveaux de détail)")
+	var st: BastideStyle = load(JAPANESE_PATH)
+	# Un corps indexé, comme après les niveaux de détail faits sur le thread.
+	var mb := BastideMeshBuilder.new()
+	mb.add_block(BastideBuildingMesher.ROLE_BODY, [Vector3(-3, 0, -6), Vector3(3, 0, -6), Vector3(3, 0, 0), Vector3(-3, 0, 0),
+		Vector3(-3, 3, -6), Vector3(3, 3, -6), Vector3(3, 3, 0), Vector3(-3, 3, 0)], 0.0, 0.0, Color.WHITE, Color.WHITE)
+	var flat_mesh := mb.commit()
+	var arr := flat_mesh.surface_get_arrays(0)
+	var idx := PackedInt32Array()
+	for i in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size():
+		idx.append(i)
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_name(0, String(BastideBuildingMesher.ROLE_BODY))
+	var r := BastideBuildResult.new()
+	r.mesh = mesh
+	r.stats["terrain_lift"] = 1.0
+	r.anchors = {"base_y": 0.0, "doors": [{"pos": Vector3(0, 0, 0), "out": Vector3(0, 0, 1), "width": 1.4}]}
+	# Sol à 0 : la porte est 1 m au-dessus.
+	# Niveaux de détail préparés sur le thread : c'est ce maillage-là qui sera affiché.
+	var im := ImporterMesh.new()
+	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, null, String(BastideBuildingMesher.ROLE_BODY))
+	r.set_meta(BastideMeshLod.PENDING, im)
+	var field := BastideHeightField.flat(Vector2(-20, -20), 1.0, 40, 40, 0.0)
+	BastideBuilding.add_door_steps(r, field, Transform3D.IDENTITY, st)
+	var shown := false
+	var im_mesh := im.get_mesh()
+	for i in im_mesh.get_surface_count():
+		shown = shown or im_mesh.surface_get_name(i) == "door_steps"
+	check(shown, "elles sont aussi dans le maillage affiché (niveaux de détail)")
+	var found := -1
+	for i in r.mesh.get_surface_count():
+		if r.mesh.surface_get_name(i) == "door_steps":
+			found = i
+	check(found >= 0 and int(r.stats.get("door_steps", 0)) > 0, "les marches sont bien dessinées (%d triangles)" % int(r.stats.get("door_steps", 0)))
+	if found >= 0:
+		var lo := INF
+		var far := 0.0
+		for p: Vector3 in r.mesh.surface_get_arrays(found)[Mesh.ARRAY_VERTEX]:
+			lo = minf(lo, p.y)
+			far = maxf(far, p.z)
+		check(lo < 0.0 and far > 1.2, "elles descendent jusqu'au sol, en avant de la porte (%.2f m)" % far)
 
 
 func _test_terrace_neighbours() -> void:

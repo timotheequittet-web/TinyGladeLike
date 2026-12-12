@@ -450,6 +450,36 @@ func set_style(new_style: BastideStyle) -> void:
 			edited.emit()
 
 
+## Recolore la structure sélectionnée : `part` vaut "wall" (murs), "wood" (bois) ou
+## "roof" (toit). Les couleurs voyagent avec elle (copier-coller, sauvegarde).
+func set_color(part: String, color: Color) -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	var before: Dictionary = site.get_record(selected)
+	var colors: Dictionary = (before.get("colors", {}) as Dictionary).duplicate()
+	var html := color.to_html(false)
+	if String(colors.get(part, "")) == html:
+		return
+	colors[part] = html
+	var after := before.duplicate(true)
+	after["colors"] = colors
+	_commit("Couleur", [[selected, before, after]], true)
+	edited.emit()
+
+
+## Rend à la structure sélectionnée les couleurs de son style.
+func reset_colors() -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	var before: Dictionary = site.get_record(selected)
+	if (before.get("colors", {}) as Dictionary).is_empty():
+		return
+	var after := before.duplicate(true)
+	after.erase("colors")
+	_commit("Couleurs d'origine", [[selected, before, after]], true)
+	edited.emit()
+
+
 ## Applique un style à tout le chantier d'un coup (une seule annulation).
 func set_style_everywhere(new_style: BastideStyle) -> void:
 	style = new_style

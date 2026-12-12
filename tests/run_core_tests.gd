@@ -99,6 +99,7 @@ func _init() -> void:
 	# Objets de décor posés à la main.
 	_test_decor_catalog()
 	_test_decor_layer()
+	_test_house_colors()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -2488,3 +2489,77 @@ func _test_decor_layer() -> void:
 	layer.free()
 	copy.free()
 
+
+# --- Couleurs des maisons ------------------------------------------------------------
+
+## Nombre de sommets d'un maillage dont la couleur est proche de `c`.
+func _colored_like(mesh: Mesh, c: Color, tol: float) -> int:
+	var n := 0
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		if arrays[Mesh.ARRAY_COLOR] == null:
+			continue
+		for col: Color in arrays[Mesh.ARRAY_COLOR] as PackedColorArray:
+			if absf(col.r - c.r) + absf(col.g - c.g) + absf(col.b - c.b) < tol:
+				n += 1
+	return n
+
+
+func _test_house_colors() -> void:
+	print("Couleurs des maisons : murs, bois et toit au choix")
+	var K := BastideSilhouette.Kind
+	var jp: BastideStyle = load(JP_PATH)
+	# Les couleurs voyagent en texte « rrggbb » dans les records : on compare à 8 bits.
+	var wall := Color.html((BastideTint.WALLS[6] as Color).to_html(false))
+	var wood := Color.html((BastideTint.WOODS[3] as Color).to_html(false))
+	var top := Color.html((BastideTint.ROOFS[1] as Color).to_html(false))
+	check(jp.tinted({}) == jp and jp.tinted({"wall": "pas une couleur"}) == jp, "aucune couleur valable : le style d'origine tel quel")
+	var t := jp.tinted({"wall": wall.to_html(false), "wood": wood, "roof": top})
+	check(t != jp and t == jp.tinted({"wall": wall, "wood": wood.to_html(false), "roof": top.to_html(false)}),
+		"une combinaison n'est calculée qu'une fois (texte ou couleur)")
+	check(t.source_path() == JP_PATH and t.tint_base() == jp and jp.tint_base() == null, "la variante se souvient de son style d'origine")
+	check(t.get_material() == jp.get_material() and t.get_roof_material() == jp.get_roof_material()
+		and t.get_wood_material() == jp.get_wood_material() and t.get_glass_material() == jp.get_glass_material()
+		and t.get_paper_material() == jp.get_paper_material() and t.get_foliage_material() == jp.get_foliage_material(),
+		"elle garde les matériaux du style : rien de plus pour la carte graphique")
+	var b0 := jp.get_building_style()
+	check(not b0.plaster_color.is_equal_approx(wall) and not b0.timber_color.is_equal_approx(wood), "le style d'origine n'est pas modifié")
+	var tb := t.get_building_style()
+	check(tb.plaster_color.is_equal_approx(wall) and tb.timber_color.is_equal_approx(wood)
+		and t.get_roof_style().roof_colors.size() == 1 and t.get_roof_style().roof_colors[0].is_equal_approx(top),
+		"murs, bois et toit prennent les couleurs choisies")
+	check(tb.floors == b0.floors and is_equal_approx(tb.floor_height, b0.floor_height)
+		and t.get_roof_style().roof_type == jp.get_roof_style().roof_type, "la forme de la maison ne change pas")
+	var only := jp.tinted({"roof": top})
+	check(only.get_building_style().plaster_color == b0.plaster_color and only.get_building_style().timber_color == b0.timber_color,
+		"toit seul : murs et bois d'origine")
+	# Les couleurs arrivent bien dans le maillage, sans changer sa géométrie.
+	var spec := BastideBuildingSpec.from_points(_rect(9, 6), 5)
+	var m0 := BastideBuilding.compute(spec, jp, false).mesh
+	var m1 := BastideBuilding.compute(spec, t, false).mesh
+	var same_shape := m0.get_surface_count() == m1.get_surface_count()
+	if same_shape:
+		for si in m0.get_surface_count():
+			same_shape = same_shape and m0.surface_get_material(si) == m1.surface_get_material(si) \
+				and m0.surface_get_array_len(si) == m1.surface_get_array_len(si)
+	check(same_shape, "maison recolorée : mêmes surfaces, mêmes matériaux, mêmes sommets")
+	var w0 := _colored_like(m0, wall, 0.2)
+	var w1 := _colored_like(m1, wall, 0.2)
+	var r0 := _colored_like(m0, top, 0.22)
+	var r1 := _colored_like(m1, top, 0.22)
+	check(w1 > w0 + 40 and r1 > r0 + 40, "murs et toit peints dans le maillage (murs %d → %d sommets, toit %d → %d)" % [w0, w1, r0, r1])
+	# La silhouette d'abord, les couleurs ensuite : un entrepôt (blanchi par sa
+	# silhouette) prend quand même la couleur choisie.
+	var kura := BastideSilhouette.style_for(t, K.KURA)
+	check(kura.get_building_style().plaster_color.is_equal_approx(wall) and kura.get_roof_style().roof_type == BastideRoofStyle.RoofType.GABLE,
+		"entrepôt recoloré : sa forme d'entrepôt, la couleur du joueur")
+	check(kura == BastideSilhouette.style_for(t, K.KURA) and kura.get_material() == BastideSilhouette.style_for(jp, K.KURA).get_material(),
+		"… en cache, avec les matériaux de l'entrepôt ordinaire")
+	check(kura.source_path() == JP_PATH and BastideSilhouette.style_for(t, K.HOUSE) == t, "… et la grande maison garde sa variante telle quelle")
+	check(BastideStyleCatalog.index_of(t) == BastideStyleCatalog.index_of(jp) and BastideStyleCatalog.index_of(t) >= 0,
+		"le sélecteur de styles reconnaît le style d'une maison recolorée")
+	# Terrier : la porte ronde suit le bois choisi.
+	var burrow: BastideStyle = load("res://addons/bastide/styles/presets/burrow_hill.tres")
+	var bt := burrow.tinted({"wood": wood})
+	check(bt.get_building_style().door_colors.size() == 1 and bt.get_building_style().form == BastideBuildingStyle.Form.BURROW,
+		"terrier : la porte ronde prend la couleur du bois")

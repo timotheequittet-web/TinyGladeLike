@@ -703,7 +703,12 @@ func style_of(rec: Dictionary) -> BastideStyle:
 		return null
 	if not _style_cache.has(path):
 		_style_cache[path] = load(path)
-	return _style_cache[path] as BastideStyle
+	var st := _style_cache[path] as BastideStyle
+	# Couleurs choisies par le joueur pour cette structure (murs, bois, toit).
+	var colors: Variant = rec.get("colors")
+	if st and colors is Dictionary and not (colors as Dictionary).is_empty():
+		return st.tinted(colors)
+	return st
 
 
 # --- Sauvegarde ------------------------------------------------------------------

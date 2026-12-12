@@ -60,6 +60,10 @@ static func style_for(base: BastideStyle, kind: int) -> BastideStyle:
 	# Les terriers n'ont qu'une silhouette : la butte.
 	if base.get_building_style().form == BastideBuildingStyle.Form.BURROW:
 		return base
+	# Maison recolorée par le joueur : la silhouette d'abord, ses couleurs ensuite
+	# (sinon l'entrepôt, blanchi par sa silhouette, ignorerait la couleur choisie).
+	if base.tint_base() != null:
+		return style_for(base.tint_base(), kind).tinted(base.tint_colors())
 	# Le style de base peut être retouché (éditeur) : un compteur de version, tenu à
 	# jour par son signal « changed », invalide les variantes.
 	var bid := base.get_instance_id()
@@ -75,6 +79,7 @@ static func style_for(base: BastideStyle, kind: int) -> BastideStyle:
 	_shape(kind, bs, rs, base.get_building_style())
 	v.building = bs
 	v.roof = rs
+	v._source_path = base.source_path()
 	v.prepare()
 	_cache[key] = v
 	return v

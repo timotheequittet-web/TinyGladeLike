@@ -99,6 +99,12 @@ func get_earth_material() -> Material:
 		paper_material = value
 		emit_changed()
 
+## Chemin du style d'origine quand celui-ci en est une variante recolorée.
+var _source_path := ""
+var _tint_of: WeakRef    # style dont celui-ci est la variante recolorée (lien faible)
+var _tint_colors := {}   # ses couleurs : {"wall", "wood", "roof"} -> « rrggbb »
+var _tints := {}         # variantes recolorées de ce style, par couleurs (BastideTint)
+
 var _default_material: Material
 var _default_roof: Material
 var _default_glass: Material
@@ -251,6 +257,45 @@ func get_material() -> Material:
 		m.set_shader_parameter(&"plaster_amount", 1.0)
 		_default_material = m
 	return _default_material
+
+
+## Chemin du fichier du style (celui du style d'origine pour une variante recolorée).
+func source_path() -> String:
+	return _source_path if _source_path != "" else resource_path
+
+
+## Style dont celui-ci est une variante recolorée (null pour un style ordinaire).
+func tint_base() -> BastideStyle:
+	return _tint_of.get_ref() as BastideStyle if _tint_of else null
+
+
+func _drop_tints() -> void:
+	_tints.clear()
+
+
+## Couleurs d'une variante recolorée, telles que tinted() les a reçues.
+func tint_colors() -> Dictionary:
+	return _tint_colors
+
+
+## Le même style avec d'autres couleurs : voir BastideTint.of().
+func tinted(colors: Dictionary) -> BastideStyle:
+	return BastideTint.of(self, colors)
+
+
+## Reprend les matériaux de `other` (déjà créés) au lieu d'en fabriquer de nouveaux.
+func share_materials(other: BastideStyle) -> void:
+	other.prepare()
+	_default_material = other.get_material()
+	_default_roof = other._default_roof
+	_default_glass = other.get_glass_material()
+	_default_wood = other.get_wood_material()
+	_default_paper = other.get_paper_material()
+	_default_foliage = other.get_foliage_material()
+	_default_gravel = other.get_gravel_material()
+	_default_paint = other.get_paint_material()
+	_default_earth = other.get_earth_material()
+	_default_turf = other._default_turf
 
 
 ## Style par défaut quand un mur n'en a pas.

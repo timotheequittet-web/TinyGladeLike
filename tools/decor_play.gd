@@ -244,6 +244,53 @@ func _run() -> void:
 	await _click(hc)
 	check(_count("banc") == benches, "on ne pose pas un banc sur un toit")
 
+	print("Couleurs d'une maison")
+	_key(KEY_2)
+	await _wait(0.3)
+	tool.select(house)
+	await _wait(0.4)
+	var color_row: Control = scene.get("_color_row")
+	var boxes: Dictionary = scene.get("_color_boxes")
+	check(color_row.is_visible_in_tree() and (boxes["roof"] as Control).get_child_count() == BastideTint.ROOFS.size(),
+		"une maison sélectionnée montre ses pastilles de couleurs")
+	var roof_c := Color.html((BastideTint.ROOFS[1] as Color).to_html(false))
+	var wall_c := Color.html((BastideTint.WALLS[6] as Color).to_html(false))
+	((boxes["roof"] as Control).get_child(1) as Button).pressed.emit()
+	await _wait(0.2)
+	((boxes["wall"] as Control).get_child(6) as Button).pressed.emit()
+	await _wait(0.2)
+	var crec: Dictionary = site.get_record(house)
+	var chosen: Dictionary = crec.get("colors", {})
+	check(String(chosen.get("roof", "")) == roof_c.to_html(false) and String(chosen.get("wall", "")) == wall_c.to_html(false),
+		"un clic sur une pastille peint le toit, un autre les murs")
+	var hn := site.node_of(house) as BastideBuilding
+	var tw0 := Time.get_ticks_msec()
+	while hn.is_building() and Time.get_ticks_msec() - tw0 < 20000:
+		await process_frame
+	var hst := hn.get_effective_style()
+	check(hst.tint_base() != null and hst.get_roof_style().roof_colors[0].is_equal_approx(roof_c)
+		and hst.get_building_style().plaster_color.is_equal_approx(wall_c), "la maison est rebâtie dans ces couleurs")
+	check(hst.source_path() == String(crec["style"]) and hst.get_material() == hst.tint_base().get_material(),
+		"son style et ses matériaux restent les mêmes")
+	check(((boxes["roof"] as Control).get_child(1) as Button).get_theme_stylebox("normal").get_border_width(SIDE_LEFT) == 3,
+		"la pastille choisie est entourée")
+	_ctrl(KEY_Z)
+	await _wait(0.3)
+	check(not (site.get_record(house).get("colors", {}) as Dictionary).has("wall")
+		and (site.get_record(house).get("colors", {}) as Dictionary).has("roof"), "Ctrl+Z défait la dernière couleur seulement")
+	for b in color_row.find_children("*", "Button", true, false):
+		if (b as Button).text == "Couleurs d'origine":
+			(b as Button).pressed.emit()
+	await _wait(0.3)
+	check(not site.get_record(house).has("colors") and (site.node_of(house) as BastideBuilding).get_effective_style().tint_base() == null,
+		"« Couleurs d'origine » rend à la maison les couleurs de son style")
+	_ctrl(KEY_Z)
+	await _wait(0.3)
+	check(String((site.get_record(house).get("colors", {}) as Dictionary).get("roof", "")) == roof_c.to_html(false), "et Ctrl+Z les lui repeint")
+	tool.select(-1)
+	_key(KEY_O)
+	await _wait(0.3)
+
 	print("Sauvegarde")
 	var saved: Dictionary = scene.call("save_data")
 	var n_all := layer.count()
@@ -260,6 +307,11 @@ func _run() -> void:
 	check(scene.call("load_data", json, 0.0), "rechargement de la sauvegarde")
 	await _wait(1.0)
 	check(layer.count() == n_all, "les %d objets sont revenus" % layer.count())
+	var kept := false
+	for id: int in site.ids():
+		if String((site.get_record(id).get("colors", {}) as Dictionary).get("roof", "")) == roof_c.to_html(false):
+			kept = true
+	check(kept, "la maison repeinte a gardé la couleur de son toit")
 	check(scene.call("load_data", site.to_data(), 0.0) and layer.count() == 0, "une ancienne sauvegarde (structures seules) se charge encore")
 
 	print("Changer d'outil")

@@ -33,7 +33,7 @@ static func index_of(st: BastideStyle) -> int:
 	if st == null:
 		return -1
 	for i in ENTRIES.size():
-		if ENTRIES[i]["path"] == st.resource_path:
+		if ENTRIES[i]["path"] == st.source_path():
 			return i
 	return -1
 

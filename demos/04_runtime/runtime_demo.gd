@@ -41,6 +41,10 @@ var _redo_btn: Button
 var _walk_btn: Button
 var _sel_panel: PanelContainer
 var _floor_box: HBoxContainer
+var _color_row: HBoxContainer
+var _color_boxes := {}     # "wall" / "wood" / "roof" -> HBoxContainer des pastilles
+var _color_labels := {}    # "wall" / "wood" / "roof" -> Label
+var _color_key := ""
 var _toast: Label
 var _ui_visible := true
 var _decor_panel: PanelContainer
@@ -844,6 +848,25 @@ func _build_ui() -> void:
 	shb.add_theme_constant_override("separation", 4)
 	shb.alignment = BoxContainer.ALIGNMENT_CENTER
 	svb2.add_child(shb)
+	# Couleurs de la maison sélectionnée : murs, bois, toit.
+	_color_row = HBoxContainer.new()
+	_color_row.add_theme_constant_override("separation", 5)
+	_color_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	svb2.add_child(_color_row)
+	for part: Array in [["wall", "Murs"], ["wood", "   Bois"], ["roof", "   Toit"]]:
+		var lab := Label.new()
+		lab.text = part[1]
+		lab.add_theme_font_size_override("font_size", 15)
+		_color_row.add_child(lab)
+		_color_labels[part[0]] = lab
+		var box := HBoxContainer.new()
+		box.add_theme_constant_override("separation", 5)
+		_color_row.add_child(box)
+		_color_boxes[part[0]] = box
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(8, 0)
+	_color_row.add_child(gap)
+	_button(_color_row, "Couleurs d'origine", tool.reset_colors)
 	_floor_box = HBoxContainer.new()
 	shb.add_child(_floor_box)
 	_button(_floor_box, "Étage −", func() -> void: tool.change_floors(-1))
@@ -989,13 +1012,40 @@ func _refresh_selection() -> void:
 	if has:
 		var rec: Dictionary = site.get_record(tool.selected)
 		_floor_box.visible = rec["kind"] == "house"
+		_color_row.visible = rec["kind"] == "house"
+		if _color_row.visible:
+			_refresh_colors(rec)
 		# Le style de la structure sélectionnée s'affiche dans la barre.
 		var st := site.style_of(rec)
 		if st:
 			for s: BastideStyle in _style_buttons:
-				(_style_buttons[s] as Button).set_pressed_no_signal(s.resource_path == st.resource_path)
+				(_style_buttons[s] as Button).set_pressed_no_signal(s.resource_path == st.source_path())
 	else:
+		_color_key = ""
 		_refresh_style_buttons()
+
+
+## Pastilles de couleurs de la maison sélectionnée (refaites seulement si elles changent).
+func _refresh_colors(rec: Dictionary) -> void:
+	var colors: Dictionary = rec.get("colors", {})
+	var key := "%d|%s|%s" % [tool.selected, colors, rec.get("style", "")]
+	if key == _color_key:
+		return
+	_color_key = key
+	# Un terrier n'a pas de toit à peindre : sa butte est en herbe.
+	var st := site.style_of(rec)
+	var burrow := st != null and st.get_building_style().form == BastideBuildingStyle.Form.BURROW
+	(_color_labels["roof"] as Label).visible = not burrow
+	(_color_boxes["roof"] as HBoxContainer).visible = not burrow
+	var palettes := {"wall": BastideTint.WALLS, "wood": BastideTint.WOODS, "roof": BastideTint.ROOFS}
+	for part: String in _color_boxes:
+		var box: HBoxContainer = _color_boxes[part]
+		for c in box.get_children():
+			box.remove_child(c)
+			c.queue_free()
+		var chosen := String(colors.get(part, ""))
+		for c: Color in palettes[part]:
+			box.add_child(_swatch(c, chosen == c.to_html(false), func() -> void: tool.set_color(part, c)))
 
 
 ## En promenade, on ne construit pas : l'outil se tait et la barre s'efface un peu.

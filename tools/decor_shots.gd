@@ -7,8 +7,9 @@ extends SceneTree
 ## Avec « hameau » à la place de la catégorie : le hameau de départ et son décor,
 ## dans le vrai jeu, à l'heure donnée (17.4 par défaut ; 21.5 : la nuit).
 ##   godot --path . -s tools/decor_shots.gd -- <dossier_sortie> hameau [heure] [vues…]
-## Variables d'environnement : WITH_UI (garder l'interface), DECOR_UI=<objet> (ouvrir
-## le mode Décor avec cet objet en main).
+## Variables d'environnement : WITH_UI (garder l'interface), COULEURS (repeindre les
+## maisons, vues c_*), SELECT (sélectionner la grande maison : panneau des couleurs),
+## DECOR_UI=<objet> (ouvrir le mode Décor avec cet objet en main).
 
 var out_dir := "/tmp/decor"
 var only := ""
@@ -54,6 +55,42 @@ func _hameau(args: PackedStringArray) -> void:
 	for i in 40:
 		await process_frame
 	var tool: BastideBuildTool = scene.get_node("Outil")
+	if OS.has_environment("COULEURS"):
+		# Quatre maisons, quatre humeurs : brique et bois noir, ocre et terre cuite,
+		# bleu pâle et bois gris, rose et bois rouge.
+		var T := BastideTint
+		var combos := [
+			{"wall": T.WALLS[6], "wood": T.WOODS[4], "roof": T.ROOFS[5]},
+			{"wall": T.WALLS[1], "roof": T.ROOFS[2]},
+			{"wall": T.WALLS[5], "wood": T.WOODS[5], "roof": T.ROOFS[1]},
+			{"wall": T.WALLS[3], "wood": T.WOODS[3], "roof": T.ROOFS[4]},
+		]
+		var k := 0
+		for id: int in site.ids():
+			var rec: Dictionary = site.get_record(id)
+			if rec["kind"] != "house":
+				continue
+			var colors := {}
+			var combo: Dictionary = combos[k % combos.size()]
+			for part: String in combo:
+				colors[part] = (combo[part] as Color).to_html(false)
+			rec["colors"] = colors
+			site.apply_record(id, rec, false)
+			k += 1
+		var tc := Time.get_ticks_msec()
+		var busy := true
+		while busy and Time.get_ticks_msec() - tc < 120000:
+			await process_frame
+			busy = false
+			for id: int in site.ids():
+				if site.node_of(id) and site.node_of(id).is_building():
+					busy = true
+		print(k, " maisons repeintes en ", (Time.get_ticks_msec() - tc) / 1000.0, " s")
+	if OS.has_environment("SELECT"):
+		for id: int in site.ids():
+			if site.get_record(id)["kind"] == "house":
+				tool.select(id)
+				break
 	if OS.has_environment("DECOR_UI"):
 		tool.mode = BastideBuildTool.Mode.DECOR
 		(scene.get("decor_tool") as BastideDecorTool).set_brush(OS.get_environment("DECOR_UI"))
@@ -78,9 +115,14 @@ func _hameau(args: PackedStringArray) -> void:
 		[Vector3(-19.5, 5.5, 27.5), Vector3(-32, 0.3, 19), 52.0, "d_etang"],
 		[Vector3(20.5, 2.6, 4.5), Vector3(25.5, 1.3, -6), 50.0, "d_kura"],
 		[Vector3(3, 70, 14), Vector3(3, 0, 8), 55.0, "d_dessus"],
+		[Vector3(6, 17, 30), Vector3(7, 2.5, -6), 50.0, "c_maisons"],
+		[Vector3(-4, 8, 17), Vector3(-9, 3.2, -4), 50.0, "c_grande"],
+		[Vector3(30, 5, 6), Vector3(29, 2.5, -7), 50.0, "c_kura"],
 	]
 	for v: Array in views:
 		if not wanted.is_empty() and not wanted.has(String(v[3])):
+			continue
+		if wanted.is_empty() and String(v[3]).begins_with("c_") != OS.has_environment("COULEURS"):
 			continue
 		var target: Vector3 = v[1]
 		var g := field.height(target.x, target.z)

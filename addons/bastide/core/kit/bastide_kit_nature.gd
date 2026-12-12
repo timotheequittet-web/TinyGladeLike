@@ -58,6 +58,20 @@ static var _trunk_mat: ShaderMaterial
 static var _plant_mat: StandardMaterial3D
 
 
+## Charge tous les modèles du kit (fil principal, une fois, ≈ 0,1 s) : ensuite
+## arrays() ne lit plus que son cache, même depuis un fil de calcul. Voir
+## BastideWarmup pour la raison.
+static func preload_models() -> void:
+	var folder := MODELS.get_base_dir()
+	for f in ResourceLoader.list_directory(folder):
+		if f.ends_with(".glb"):
+			arrays(f.trim_suffix(".glb"))
+	# Les textures peintes des touffes aussi (lues une fois, gardées en cache).
+	for f in ResourceLoader.list_directory(PAINTED.get_base_dir()):
+		if f.ends_with(".png"):
+			clump_tex(f.trim_suffix(".png"))
+
+
 ## Tableau de surface (tous les maillages du modèle fusionnés), en cache.
 static func arrays(model: String) -> Array:
 	_mutex.lock()

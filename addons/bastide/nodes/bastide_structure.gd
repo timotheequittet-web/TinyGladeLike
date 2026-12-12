@@ -261,6 +261,8 @@ func _notification(what: int) -> void:
 
 
 func _ready() -> void:
+	# Modèles et matériaux partagés : prêts avant le premier calcul en arrière-plan.
+	BastideWarmup.prepare()
 	if curve == null:
 		curve = _default_curve()
 	if not curve_changed.is_connected(queue_rebuild):

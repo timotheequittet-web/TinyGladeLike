@@ -141,6 +141,8 @@ static var _mutex := Mutex.new()
 static var _cache := {}
 static var _mat: ShaderMaterial
 static var _prewarm_task := -1
+static var _prewarm_left: Array = []
+static var _prewarm_started := false
 static var _prewarmed := false
 
 
@@ -425,23 +427,39 @@ static func bounds(kind: String, variant := 0) -> AABB:
 
 ## Prépare en arrière-plan tous les objets à leur taille par défaut (les arbres du
 ## kit coûtent quelques dixièmes de seconde : autant que ce soit avant le premier
-## clic, et jamais pendant une image).
+## clic, et jamais pendant une image). À appeler sur le fil principal.
 static func prewarm() -> void:
-	if _prewarm_task >= 0 or _prewarmed:
+	if _prewarm_started:
 		return
+	_prewarm_started = true
+	# Modèles du kit et matériaux : créés ici, jamais dans le fil de calcul.
+	BastideWarmup.prepare()
 	material()
-	BastideKitNature.trunk_material()
+	_prewarm_left = ENTRIES.keys()
+	_prewarm_next()
+
+
+## Un objet par tâche, l'une après l'autre : une longue tâche unique occuperait à
+## elle seule une place de tâche de fond (il n'y en a qu'une sur un processeur à
+## 4 fils) et ferait attendre les maisons en construction et le moteur.
+static func _prewarm_next() -> void:
+	if _prewarm_left.is_empty():
+		_prewarmed = true
+		return
+	var k: String = _prewarm_left.pop_front()
 	_prewarm_task = WorkerThreadPool.add_task(func() -> void:
-		for k: String in ENTRIES:
-			parts(k, 0, default_scale(k), default_tint(k)))
+		parts(k, 0, default_scale(k), default_tint(k))
+		_prewarm_advance.call_deferred())
 
 
-## Les objets sont-ils tous prêts ? (à interroger depuis le fil principal)
-static func prewarm_done() -> bool:
-	if _prewarmed:
-		return true
-	if _prewarm_task >= 0 and WorkerThreadPool.is_task_completed(_prewarm_task):
+## Sur le fil principal, quand un objet est prêt : on passe au suivant.
+static func _prewarm_advance() -> void:
+	if _prewarm_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_prewarm_task)
 		_prewarm_task = -1
-		_prewarmed = true
+	_prewarm_next()
+
+
+## Les objets sont-ils tous prêts ?
+static func prewarm_done() -> bool:
 	return _prewarmed

@@ -75,6 +75,7 @@ var _live := {}  # id -> true : structures en cours de geste (voir end_live)
 
 
 func _ready() -> void:
+	BastideWarmup.prepare()
 	if city_lod and get_node_or_null(^"Quartiers") == null:
 		var lod := BastideCityLod.new()
 		lod.name = "Quartiers"

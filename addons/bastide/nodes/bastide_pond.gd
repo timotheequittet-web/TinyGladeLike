@@ -33,6 +33,10 @@ func uses_context() -> bool:
 	return true
 
 
+func describes_result() -> bool:
+	return true
+
+
 ## L'étang est posé à la main sur le relief (niveau d'eau, fond creusé).
 func terrain_mode() -> int:
 	return BastideDrape.Mode.NONE

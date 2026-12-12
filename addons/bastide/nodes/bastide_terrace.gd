@@ -35,6 +35,10 @@ func uses_context() -> bool:
 	return true
 
 
+func describes_result() -> bool:
+	return true
+
+
 func _default_curve() -> Curve3D:
 	var c := Curve3D.new()
 	for p in [Vector3(-2, 0, -1), Vector3(2, 0, -1), Vector3(2, 0, 1), Vector3(-2, 0, 1)]:

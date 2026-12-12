@@ -30,6 +30,10 @@ func uses_context() -> bool:
 	return true
 
 
+func describes_result() -> bool:
+	return true
+
+
 ## Le champ est posé à la main sur le relief (terrasses, terre au-dessus du sol).
 func terrain_mode() -> int:
 	return BastideDrape.Mode.NONE

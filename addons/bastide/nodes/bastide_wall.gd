@@ -44,6 +44,14 @@ func clear_points() -> void:
 	queue_rebuild()
 
 
+func get_points() -> PackedVector3Array:
+	if _use_override:
+		return _points_override
+	if curve == null:
+		return PackedVector3Array()
+	return BastideWallSpec.points_from_curve(curve, get_effective_style().get_wall_style().station_spacing)
+
+
 func context_level() -> int:
 	return LEVEL_WALL
 

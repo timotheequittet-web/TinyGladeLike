@@ -340,6 +340,9 @@ func _apply_carves() -> void:
 	changed.emit()
 
 
+## Autour du tracé d'un massif, jusqu'où ses plantes peuvent se trouver (m).
+const TRACK_MARGIN := 3.0
+
 ## Les structures posées sur la zone creusée se reposent sur le nouveau sol (sauf
 ## les étangs : ils se calent sur le sol d'origine).
 func _rebuild_near(n: Node, r: Rect2) -> void:
@@ -359,6 +362,10 @@ func _rebuild_near(n: Node, r: Rect2) -> void:
 					if Rect2(b.position.x, b.position.z, b.size.x, b.size.z).grow(0.5).intersects(r):
 						hit = true
 						break
+			# Et l'emprise de leur tracé : sans carte graphique (essais lancés sans
+			# affichage), un groupe d'instances n'a pas d'emprise connue.
+			if not hit and not s.get_points().is_empty():
+				hit = s.track_box().grow(TRACK_MARGIN).intersects(r, true)
 		if hit:
 			s.queue_rebuild()
 	for c in n.get_children():

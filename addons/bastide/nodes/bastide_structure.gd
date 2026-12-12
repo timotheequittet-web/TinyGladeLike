@@ -155,11 +155,13 @@ var last_anchors := {}
 # --- Voisinage ------------------------------------------------------------------
 # Les structures se voient entre elles : un chemin rejoint la porte d'une maison,
 # une clôture s'ouvre là où passe un chemin, des plantes poussent au pied des murs.
-# Chaque structure a un « niveau » : quand elle change, seules celles de niveau
-# supérieur qui lisent le voisinage sont régénérées (jamais de boucle).
+# Chaque structure a un « niveau » et ne dépend que des niveaux inférieurs ou du
+# sien : quand l'une change, seules celles de niveau supérieur ou égal peuvent
+# avoir à se régénérer (jamais de boucle).
 #   0 : maisons · 1 : terrasses (elles se calent sur les maisons) · 2 : chemins,
 #   torii (ils rejoignent portes et marches) · 3 : murs (ils s'ouvrent pour les
 #   chemins) · 4 : clôtures, massifs · 5 : jardin
+# Et seulement autour d'elle : voir « Qui a lu quoi » plus bas.
 
 const GROUP := &"bastide_structures"
 const LEVEL_HOUSE := 0
@@ -168,6 +170,45 @@ const LEVEL_PATH := 2
 const LEVEL_WALL := 3
 const LEVEL_FENCE := 4
 const LEVEL_GARDEN := 5
+
+## Portée du voisinage (m) : au-delà, deux structures ne se voient pas. C'est la plus
+## grande distance lue par un générateur (la couronne d'un grand arbre qui s'écarte
+## d'une maison, une passerelle entre deux maisons : 8 à 10 m), avec de la marge.
+const CONTEXT_REACH := 16.0
+
+## Essais et comparaisons : vrai, chaque changement réveille toutes les structures
+## de niveau supérieur du monde entier, comme avant (voir _announce).
+static var notify_everything := false
+
+## Deux structures de même niveau qui se répondent (deux chemins qui se rejoignent
+## l'un l'autre) ne se relancent pas sans fin : après ce nombre de régénérations de
+## suite demandées par une voisine de même niveau, on s'arrête là. En pratique,
+## une ou deux suffisent pour que plus rien ne change.
+const ECHO_MAX := 4
+## Un long tracé est couvert par ce nombre de rectangles au plus.
+const COVER_MAX := 12
+
+## Ce que cette structure a lu de son voisinage pour sa dernière génération :
+## identifiant de chaque voisine à portée -> empreinte de sa description.
+var _read := {}
+## Où elle regardait alors : ses formes au sol (voir _reach_shapes), et leur contour
+## élargi de la portée. `_read_all` : sans emprise à elle (jardin), elle lit tout.
+var _read_shapes: Array[Dictionary] = []
+var _read_box := Rect2()
+var _read_all := false
+## Vrai pendant la préparation d'une génération : gather_context note ce qu'il lit.
+var _reading := false
+## Régénérations de suite demandées par une voisine de même niveau.
+var _echo := 0
+## Rang d'arrivée dans le monde, et emprise élargie de son tracé : pour passer
+## « chacune son tour » entre voisines de même niveau (voir _lower_busy).
+static var _ranks := 0
+var _rank := 0
+var _turn_box := Rect2()
+## Rectangles au sol couverts par sa description (gardés tant qu'elle ne change pas).
+var _cover_key := 0
+var _cover: Array[Rect2] = []
+var _cover_box := Rect2()
 
 ## Faux pour un aperçu (fantôme) : les autres structures l'ignorent.
 var context_enabled := true:
@@ -190,11 +231,31 @@ func uses_context() -> bool:
 	return false
 
 
+## Vrai si ce que la structure montre à ses voisines dépend de ce qu'elle a construit
+## (le tracé final d'un chemin, l'emprise redressée d'une terrasse). À surcharger.
+## Deux voisines de ce genre et de même niveau se génèrent l'une après l'autre : en
+## même temps, chacune lirait l'ancien état de l'autre et toutes deux
+## recommenceraient (voir _lower_busy).
+func describes_result() -> bool:
+	return false
+
+
 ## Description de la structure pour ses voisins, en coordonnées monde (à surcharger).
 ## Clés reconnues : kind, points / footprint (PackedVector3Array), doors
 ## ([{pos, out, width}]), width, thickness, closed, variant.
 func describe() -> Dictionary:
 	return {}
+
+
+## Points du tracé (espace local) d'où part la génération. Les sous-classes le
+## surchargent : en jeu, le tracé est donné par set_points / set_footprint et la
+## courbe du nœud ne sert pas (elle garde sa forme par défaut).
+func get_points() -> PackedVector3Array:
+	if curve == null or curve.point_count == 0:
+		return PackedVector3Array()
+	if curve.point_count == 1:
+		return PackedVector3Array([curve.get_point_position(0)])
+	return curve.tessellate(4, 6)
 
 
 ## Voisinage vu depuis ce nœud : descriptions des autres structures, ramenées dans
@@ -212,19 +273,223 @@ func gather_context() -> BastideGardenContext:
 			var d := s.describe()
 			if d.is_empty():
 				continue
+			if _reading:
+				# On retient ce qu'on lit des voisines à portée (voir _announce).
+				var key := description_key(d)
+				if _looks_at(s._cover_of(d, key), s._cover_box):
+					_read[s.get_instance_id()] = key
 			entries.append(BastideGardenContext.transform_entry(d, to_local))
 	return BastideGardenContext.from_entries(entries)
 
 
+# --- Qui a lu quoi --------------------------------------------------------------
+# Une structure ne lit son voisinage qu'autour d'elle (CONTEXT_REACH), et les autres
+# ne lisent d'elle que sa description (describe : contour, portes, largeur…).
+# À chaque génération, elle retient donc l'empreinte de la description de chaque
+# voisine à portée. Quand une structure change, elle l'annonce : ne se régénèrent
+# que celles qui ont lu d'elle autre chose que ce qu'elle montre maintenant, et
+# celles qui regardaient là où elle vient d'arriver. Dans une grande ville, une
+# retouche ne réveille plus que le coin de rue au lieu de tous les quartiers ; une
+# maison repeinte (même description) ne réveille personne.
+
+## Rectangles au sol (monde) couverts par une description : son contour entier pour
+## une surface (maison, terrasse, étang), un rectangle par tronçon pour un tracé
+## (mur, chemin : un long mur ne « couvre » pas tout ce qu'il entoure).
+static func cover_of(d: Dictionary) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var pts: PackedVector3Array = d.get("footprint", d.get("points", PackedVector3Array()))
+	if pts.is_empty():
+		return out
+	if d.has("footprint") or pts.size() < 3:
+		out.append(box_of(d))
+		return out
+	var n := pts.size()
+	var segments := n if bool(d.get("closed", false)) else n - 1
+	# Tronçons regroupés par paquets : jamais plus de COVER_MAX rectangles.
+	var per := ceili(float(segments) / COVER_MAX)
+	var i := 0
+	while i < segments:
+		var r := Rect2(pts[i].x, pts[i].z, 0.0, 0.0)
+		for j in range(i + 1, mini(i + per, segments) + 1):
+			var q := pts[j % n]
+			r = r.expand(Vector2(q.x, q.z))
+		out.append(r)
+		i += per
+	return out
+
+
+## Contour au sol (monde) d'une description.
+static func box_of(d: Dictionary) -> Rect2:
+	var pts: PackedVector3Array = d.get("footprint", d.get("points", PackedVector3Array()))
+	if pts.is_empty():
+		return Rect2()
+	var r := Rect2(pts[0].x, pts[0].z, 0.0, 0.0)
+	for p in pts:
+		r = r.expand(Vector2(p.x, p.z))
+	return r
+
+
+## Empreinte d'une description : deux descriptions de même empreinte montrent la
+## même chose aux voisines (0 : rien à montrer).
+static func description_key(d: Dictionary) -> int:
+	if d.is_empty():
+		return 0
+	var h := hash(d)
+	return h if h != 0 else 1
+
+
+## Rectangles couverts par la description `d` de cette structure, d'empreinte `key`
+## (recalculés seulement quand elle change). Remplit aussi `_cover_box`.
+func _cover_of(d: Dictionary, key: int) -> Array[Rect2]:
+	if key != _cover_key:
+		_cover_key = key
+		_cover = cover_of(d)
+		_cover_box = box_of(d)
+	return _cover
+
+
+## Formes au sol (monde) autour desquelles cette structure lit son voisinage :
+## [{pts: PackedVector2Array, closed: bool, area: bool}]. Sa description (ce qu'elle
+## a construit) et son tracé (ce qu'elle va construire : après une retouche, la
+## description a une génération de retard). `area` : elle lit sur toute sa surface
+## (forêt, étang, champ) et pas seulement le long de son tracé (mur, chemin).
+## Aucune forme : pas d'emprise à elle (jardin automatique), elle lit tout.
+func _reach_shapes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var d := describe()
+	var closed := false
+	var area := false
+	var known := false
+	if d.has("footprint"):
+		closed = true
+		area = true
+		known = true
+		out.append({"pts": _flat(d["footprint"]), "closed": true, "area": true})
+	elif d.has("points"):
+		area = String(d.get("kind", "")) == "forest" or bool(d.get("plateau", false))
+		closed = bool(d.get("closed", false)) or area
+		known = true
+		out.append({"pts": _flat(d["points"]), "closed": closed, "area": area})
+	var pts3 := _to_world(get_points())
+	if not pts3.is_empty():
+		if not known:
+			# Pas encore générée (un étang décrit sa rive une fois creusé) : son
+			# tracé, pris comme une surface par prudence.
+			closed = true
+			area = true
+		var wide := pts3.size() >= 3
+		out.append({"pts": _flat(pts3), "closed": closed and wide, "area": area and wide})
+	return out
+
+
+static func _flat(pts3: PackedVector3Array) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	pts.resize(pts3.size())
+	for i in pts3.size():
+		pts[i] = Vector2(pts3[i].x, pts3[i].z)
+	return pts
+
+
+## Avant une génération : on repart d'une lecture vide, et on note où l'on regarde.
+func _look_around() -> void:
+	_read = {}
+	_read_shapes = _reach_shapes()
+	_read_all = true
+	_read_box = Rect2()
+	for shape in _read_shapes:
+		for p: Vector2 in shape["pts"]:
+			if _read_all:
+				_read_box = Rect2(p, Vector2.ZERO)
+				_read_all = false
+			else:
+				_read_box = _read_box.expand(p)
+	_read_box = _read_box.grow(CONTEXT_REACH)
+
+
+## Vrai si les rectangles `cover` (de contour `box`) tombent là où cette structure
+## regardait pour sa dernière génération : à portée de l'une de ses formes.
+func _looks_at(cover: Array[Rect2], box: Rect2) -> bool:
+	if _read_all:
+		return true
+	if cover.is_empty() or not _read_box.intersects(box, true):
+		return false
+	for shape in _read_shapes:
+		for r in cover:
+			if shape_touches_rect(shape["pts"], shape["closed"], shape["area"], r.grow(CONTEXT_REACH)):
+				return true
+	return false
+
+
+## Vrai si la forme (points, tracé ouvert ou fermé, ou surface) touche le rectangle.
+static func shape_touches_rect(pts: PackedVector2Array, closed: bool, area: bool, rect: Rect2) -> bool:
+	var n := pts.size()
+	if n == 0:
+		return false
+	var box := Rect2(pts[0], Vector2.ZERO)
+	for p in pts:
+		if rect.has_point(p):
+			return true
+		box = box.expand(p)
+	if n == 1 or not box.intersects(rect, true):
+		return false
+	# Un tronçon peut traverser le rectangle sans y avoir de sommet.
+	var c0 := rect.position
+	var c1 := Vector2(rect.end.x, rect.position.y)
+	var c2 := rect.end
+	var c3 := Vector2(rect.position.x, rect.end.y)
+	for i in (n if closed and n > 2 else n - 1):
+		var a := pts[i]
+		var b := pts[(i + 1) % n]
+		if Geometry2D.segment_intersects_segment(a, b, c0, c1) != null \
+				or Geometry2D.segment_intersects_segment(a, b, c1, c2) != null \
+				or Geometry2D.segment_intersects_segment(a, b, c2, c3) != null \
+				or Geometry2D.segment_intersects_segment(a, b, c3, c0) != null:
+			return true
+	# Le rectangle est tout entier à l'intérieur d'une surface (maison au cœur d'une forêt).
+	return area and n > 2 and Geometry2D.is_point_in_polygon(rect.get_center(), pts)
+
+
+## Annonce aux voisines ce que cette structure leur montre maintenant.
 func _notify_dependents(force := false) -> void:
 	if not is_inside_tree() or (not context_enabled and not force):
 		return
+	_announce(describe() if context_enabled else {})
+
+
+## `d` : la description montrée désormais (vide : la structure disparaît, ou devient
+## un fantôme). Se régénèrent, parmi les structures de niveau supérieur ou égal qui
+## lisent leur voisinage :
+##   - celles qui ont lu d'elle autre chose que `d` (elle a changé, bougé, disparu) ;
+##   - celles qui ne l'avaient pas lue et qui regardaient là où elle se trouve.
+## Chacune fera de même une fois régénérée : la retouche se propage de proche en
+## proche et s'arrête dès que plus rien ne change.
+func _announce(d: Dictionary) -> void:
 	var lvl := context_level()
+	var id := get_instance_id()
+	var key := description_key(d)
+	var cover := _cover_of(d, key)
 	for n in get_tree().get_nodes_in_group(GROUP):
-		if n != self and n is BastideStructure:
-			var s := n as BastideStructure
-			if s.uses_context() and s.context_level() > lvl:
+		if n == self or not n is BastideStructure:
+			continue
+		var s := n as BastideStructure
+		if not s.uses_context():
+			continue
+		var l := s.context_level()
+		if notify_everything:
+			if l > lvl:
 				s.queue_rebuild()
+			continue
+		if l < lvl or s.is_queued_for_deletion():
+			continue
+		var seen: int = s._read.get(id, 0)
+		if seen == key:
+			continue
+		if seen == 0 and not s._looks_at(cover, _cover_box):
+			continue
+		if l > lvl:
+			s.queue_rebuild()
+		else:
+			s._queue_echo()
 
 
 ## Points en coordonnées monde.
@@ -250,6 +515,9 @@ var _fallback_style: BastideStyle
 
 func _enter_tree() -> void:
 	add_to_group(GROUP)
+	if _rank == 0:
+		_ranks += 1
+		_rank = _ranks
 	if Engine.is_editor_hint():
 		# Déplacer le nœud dans l'éditeur prévient aussi les voisins (chemins, jardin).
 		set_notify_transform(true)
@@ -277,10 +545,7 @@ func _exit_tree() -> void:
 		_task_id = -1
 	# Les voisins se recalculent sans nous (à la frame suivante, nous serons partis).
 	if context_enabled and is_inside_tree():
-		var lvl := context_level()
-		for n in get_tree().get_nodes_in_group(GROUP):
-			if n != self and n is BastideStructure and n.uses_context() and n.context_level() > lvl:
-				(n as BastideStructure).queue_rebuild()
+		_announce({})
 
 
 ## Courbe créée quand on ajoute le nœud sans en donner une.
@@ -309,8 +574,28 @@ func is_rebuild_pending() -> bool:
 
 
 func queue_rebuild() -> void:
+	# Une vraie raison de se régénérer (son propre tracé, une structure dont elle
+	# dépend) : le compteur d'échos repart de zéro.
+	_echo = 0
+	_queue_build()
+
+
+## Régénération demandée par une voisine de même niveau : ECHO_MAX de suite au plus
+## (voir ECHO_MAX).
+func _queue_echo() -> void:
+	if _queued or (_task_id >= 0 and _dirty_while_running):
+		return   # déjà prévue : elle lira ce qui vient de changer
+	if _echo >= ECHO_MAX:
+		return
+	_echo += 1
+	_queue_build()
+
+
+func _queue_build() -> void:
 	if not is_inside_tree():
 		return
+	if describes_result():
+		_turn_box = track_box().grow(CONTEXT_REACH)
 	if _task_id >= 0:
 		_dirty_while_running = true
 		return
@@ -358,19 +643,44 @@ func _start_build() -> void:
 	, false, "Bastide : génération")
 
 
-## Vrai si une structure d'un niveau inférieur (que celle-ci regarde) est en
-## attente ou en cours de génération.
+## Vrai si cette structure doit attendre avant de se générer :
+##   - une structure d'un niveau inférieur (qu'elle regarde) est en attente ou en
+##     cours de génération ;
+##   - ou une voisine de même niveau, arrivée avant elle, quand toutes deux montrent
+##     ce qu'elles construisent (describes_result) : chacune son tour, la plus
+##     ancienne d'abord.
 func _lower_busy() -> bool:
 	if not uses_context():
 		return false
 	var lvl := context_level()
+	var turn := describes_result() and not notify_everything
 	for n in get_tree().get_nodes_in_group(GROUP):
 		if n == self or not n is BastideStructure:
 			continue
 		var s := n as BastideStructure
-		if s.context_enabled and s.is_building() and s.context_level() < lvl:
+		if not s.context_enabled or not s.is_building():
+			continue
+		var l := s.context_level()
+		if l < lvl:
+			return true
+		if turn and l == lvl and s._rank < _rank and s.describes_result() and s.uses_context() \
+				and _turn_box.intersects(s._turn_box, true):
 			return true
 	return false
+
+
+## Contour au sol (monde) de son tracé (vide : pas de tracé).
+func track_box() -> Rect2:
+	var pts := get_points()
+	if pts.is_empty():
+		return Rect2()
+	var xf := global_transform
+	var p0 := xf * pts[0]
+	var box := Rect2(p0.x, p0.z, 0.0, 0.0)
+	for i in range(1, pts.size()):
+		var p := xf * pts[i]
+		box = box.expand(Vector2(p.x, p.z))
+	return box
 
 
 ## Génération demandée ou en cours.
@@ -382,7 +692,10 @@ func _prepare_job() -> Callable:
 	var st := get_effective_style()
 	# Volets du style et matériaux créés ici, sur le thread principal.
 	st.prepare()
+	_look_around()
+	_reading = true
 	var job := _make_job()
+	_reading = false
 	# Relief : la génération se fait à plat, puis elle est posée sur le sol. La pose
 	# se fait sur le thread principal (voir _drape_result) : elle relit les maillages,
 	# et une relecture depuis un autre thread attend le serveur de rendu, donc le
@@ -446,7 +759,7 @@ func _finish_build(result: BastideBuildResult) -> void:
 		_apply(result)
 	if _dirty_while_running:
 		_dirty_while_running = false
-		queue_rebuild()
+		_queue_build()
 
 
 func _apply(result: BastideBuildResult) -> void:
@@ -454,7 +767,7 @@ func _apply(result: BastideBuildResult) -> void:
 		BastideResultApplier.clear(self)
 		last_stats = {}
 		last_anchors = {}
-		_notify_dependents()
+		_tell_neighbours()
 		return
 	BastideMeshLod.finish(result)
 	BastideResultApplier.apply(self, result, generate_collision, collision_layer, live_edit)
@@ -463,7 +776,16 @@ func _apply(result: BastideBuildResult) -> void:
 	last_anchors = result.anchors
 	rebuilt.emit(last_stats)
 	if not live_edit:
-		_notify_dependents()
+		_tell_neighbours()
+
+
+## Après une génération : annonce aux voisines. Sauf si une autre génération est
+## déjà demandée : ce résultat est dépassé, c'est la suivante qui annoncera (sinon
+## les voisines se régénéreraient une fois pour rien sur un état intermédiaire).
+func _tell_neighbours() -> void:
+	if _dirty_while_running and not notify_everything:
+		return
+	_notify_dependents()
 
 
 func get_effective_style() -> BastideStyle:

@@ -101,6 +101,8 @@ func _init() -> void:
 	_test_decor_layer()
 	_test_house_colors()
 	_test_town_store()
+	# Voisinage : qui doit se régénérer quand une structure change.
+	_test_neighbour_reach()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -2634,3 +2636,67 @@ func _test_town_store() -> void:
 		and S.ago(0, 130000) == "hier" and S.ago(0, 4 * 86400) == "il y a 4 jours", "« il y a 10 min », « hier »… pour la liste")
 	_wipe_dir(dir)
 	check(not DirAccess.dir_exists_absolute(dir), "dossier d'essai nettoyé")
+
+
+func _test_neighbour_reach() -> void:
+	print("Voisinage : une retouche ne concerne que ce qui est à portée")
+	var S := BastideStructure
+	var rect := Rect2(0, 0, 10, 10)
+	# Formes contre rectangle.
+	var line := PackedVector2Array([Vector2(-5, 5), Vector2(15, 5)])
+	check(S.shape_touches_rect(line, false, false, rect), "un tracé qui traverse le rectangle sans y avoir de sommet le touche")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(-5, 5), Vector2(3, 5)]), false, false, rect), "un tracé qui finit dedans le touche")
+	check(not S.shape_touches_rect(PackedVector2Array([Vector2(-5, -5), Vector2(15, -5)]), false, false, rect), "un tracé qui passe à côté ne le touche pas")
+	check(not S.shape_touches_rect(PackedVector2Array([Vector2(-8, 4), Vector2(4, -8)]), false, false, rect),
+		"un tracé en biais devant le coin ne le touche pas (leurs contours se croisent pourtant)")
+	var around := PackedVector2Array([Vector2(-20, -20), Vector2(30, -20), Vector2(30, 30), Vector2(-20, 30)])
+	check(S.shape_touches_rect(around, true, true, rect), "une surface qui contient le rectangle le touche (maison au cœur d'une forêt)")
+	check(not S.shape_touches_rect(around, true, false, rect), "un mur d'enceinte ne touche pas ce qui est loin de lui à l'intérieur")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(-20, -20), Vector2(30, -20), Vector2(30, 30), Vector2(5, 5)]), true, false, rect),
+		"… sauf si son dernier tronçon (tracé fermé) y passe")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(4, 4)]), false, false, rect)
+		and not S.shape_touches_rect(PackedVector2Array([Vector2(40, 4)]), false, false, rect)
+		and not S.shape_touches_rect(PackedVector2Array(), false, false, rect), "un point seul : dedans ou dehors ; aucune forme : jamais")
+	# Ce que couvre une description.
+	var house := {"kind": "house", "footprint": PackedVector3Array([Vector3(2, 0, 1), Vector3(8, 0, 1), Vector3(8, 0.5, 6), Vector3(2, 0, 6)]),
+		"doors": [{"pos": Vector3(5, 0, 6), "out": Vector3(0, 0, 1), "width": 1.2}], "overhang": 0.6}
+	var cover := S.cover_of(house)
+	check(cover.size() == 1 and cover[0].is_equal_approx(Rect2(2, 1, 6, 5)) and S.box_of(house).is_equal_approx(Rect2(2, 1, 6, 5)),
+		"une maison couvre le rectangle de son contour")
+	var open := {"kind": "path", "points": PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 10), Vector3(40, 0, 10), Vector3(40, 0, 50)])}
+	cover = S.cover_of(open)
+	check(cover.size() == 4 and cover[2].is_equal_approx(Rect2(10, 10, 30, 0)), "un chemin couvre un rectangle par tronçon (%d)" % cover.size())
+	var hit := false
+	for r in cover:
+		hit = hit or r.grow(S.CONTEXT_REACH).has_point(Vector2(0, 50))
+	check(not hit, "… et pas le creux de son coude : ce qui s'y trouve, à plus de %d m, n'est pas réveillé" % int(S.CONTEXT_REACH))
+	var ring := {"kind": "wall", "closed": true, "points": PackedVector3Array([Vector3(0, 0, 0), Vector3(60, 0, 0), Vector3(60, 0, 60), Vector3(0, 0, 60)])}
+	cover = S.cover_of(ring)
+	check(cover.size() == 4 and cover[3].is_equal_approx(Rect2(0, 0, 0, 60)), "un mur fermé couvre aussi son tronçon de fermeture")
+	var long_pts := PackedVector3Array()
+	for i in 200:
+		long_pts.append(Vector3(i * 2.0, 0, sin(i * 0.3) * 4.0))
+	cover = S.cover_of({"kind": "wall", "points": long_pts})
+	var all := true
+	for q in long_pts:
+		var inside := false
+		for r in cover:
+			inside = inside or r.grow(0.001).has_point(Vector2(q.x, q.z))
+		all = all and inside
+	check(cover.size() <= S.COVER_MAX and all, "un très long mur : %d rectangles au plus (%d), tous ses points couverts" % [S.COVER_MAX, cover.size()])
+	check(S.cover_of({}).is_empty() and S.box_of({}) == Rect2() and S.cover_of({"kind": "plants", "points": PackedVector3Array([Vector3(3, 0, 4)])}).size() == 1,
+		"rien à montrer : rien de couvert ; un seul point : un rectangle")
+	# Empreinte d'une description.
+	var twin := {"kind": "house", "footprint": PackedVector3Array([Vector3(2, 0, 1), Vector3(8, 0, 1), Vector3(8, 0.5, 6), Vector3(2, 0, 6)]),
+		"doors": [{"pos": Vector3(5, 0, 6), "out": Vector3(0, 0, 1), "width": 1.2}], "overhang": 0.6}
+	check(S.description_key(house) == S.description_key(twin) and S.description_key(house) != 0, "même description : même empreinte")
+	var moved := twin.duplicate(true)
+	var corners: PackedVector3Array = moved["footprint"]
+	corners[2] = Vector3(8.001, 0.5, 6)
+	moved["footprint"] = corners
+	var door := twin.duplicate(true)
+	door["doors"][0]["pos"] = Vector3(5.2, 0, 6)
+	check(S.description_key(moved) != S.description_key(house) and S.description_key(door) != S.description_key(house)
+		and S.description_key(house) == S.description_key(twin), "un coin déplacé d'un millimètre, une porte déplacée : autre empreinte")
+	check(S.description_key({}) == 0, "rien à montrer : empreinte nulle")
+

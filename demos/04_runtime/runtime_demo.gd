@@ -17,6 +17,12 @@ const SAVE_PATH := "user://bastide_chantier.json"
 @onready var camera: BastideOrbitCamera = $Camera
 @onready var ambience: Node = $Ambiance
 
+## Objets de décor posés à la main : le calque qui les dessine, l'outil qui les pose,
+## les vignettes du catalogue.
+var decor_layer: BastideDecorLayer
+var decor_tool: BastideDecorTool
+var decor_icons: BastideDecorIcons
+
 var _ui: CanvasLayer
 var _hint: Label
 var _hint_tween: Tween
@@ -37,6 +43,21 @@ var _sel_panel: PanelContainer
 var _floor_box: HBoxContainer
 var _toast: Label
 var _ui_visible := true
+var _decor_panel: PanelContainer
+var _decor_grid: GridContainer
+var _decor_tabs := {}
+var _decor_items := {}
+var _decor_cat := "lumieres"
+var _decor_hand: Button
+var _decor_eraser: Button
+var _decor_opts: HBoxContainer
+var _decor_name: Label
+var _decor_turn: HBoxContainer
+var _decor_shape: Button
+var _decor_swatches: HBoxContainer
+var _decor_remove: Button
+var _decor_tween: Tween
+var _hint_margin := 140.0
 
 
 ## Le hameau de départ est dessiné un tiers plus grand que ses coordonnées
@@ -111,7 +132,143 @@ func _village_plan() -> Array:
 	]
 
 
+## Décor du hameau de départ, posé une fois les maisons sorties de terre : de quoi
+## donner des idées (le marché, les lanternes du chemin, la barque sur l'étang…).
+## [sorte, x, z, angle en degrés, taille, teinte (rang dans la palette, -1 : celle
+## d'origine), forme, posé sur une terrasse]. Coordonnées du monde.
+const VILLAGE_DECOR := [
+	# Le chemin qui monte au hameau : lanternes de pierre, bannières au torii.
+	["lanterne_pierre", -2.9, 30.9, 0, 1.0, -1, 0, false],
+	["lanterne_pierre", 2.1, 27.6, 0, 1.0, -1, 0, false],
+	["lanterne_pierre", -1.9, 17.4, 0, 1.0, -1, 0, false],
+	["lanterne_pierre", 1.3, 13.7, 0, 1.0, -1, 0, false],
+	["nobori", -4.0, 20.6, 10, 1.0, 0, 0, false],
+	["nobori", 3.5, 18.8, -10, 1.0, 1, 0, false],
+	["panneau", 2.7, 23.0, -70, 1.0, -1, 0, false],
+	# Le petit marché du pré, autour du puits.
+	["puits", 9.0, 22.6, 20, 1.0, -1, 0, false],
+	["etal", 9.4, 17.9, -20, 1.0, 0, 0, false],
+	["etal", 13.6, 21.6, -80, 1.0, 1, 1, false],
+	["etal", 11.2, 26.6, -150, 1.0, 3, 2, false],
+	["caisses", 11.7, 18.9, 30, 1.0, -1, 1, false],
+	["caisses", 14.6, 24.2, -15, 0.9, -1, 0, false],
+	["tonneau", 7.3, 17.1, 0, 1.0, -1, 0, false],
+	["tonneau", 7.9, 16.5, 40, 0.9, -1, 0, false],
+	["tonneaux_sake", 14.2, 18.6, -40, 1.0, 0, 0, false],
+	["jarre", 12.9, 27.4, 0, 1.0, 0, 0, false],
+	["jarre", 13.6, 26.7, 0, 0.85, 2, 2, false],
+	["charrette", 16.8, 15.4, 35, 1.0, -1, 0, false],
+	["banc", 5.4, 20.0, 75, 1.0, -1, 0, false],
+	["banc", 6.2, 25.4, 115, 1.0, -1, 0, false],
+	["lampion", 7.0, 19.2, 150, 1.0, 0, 0, false],
+	["lampion", 12.2, 23.9, 60, 1.0, 2, 0, false],
+	["lampion", 8.6, 26.2, -40, 1.0, 1, 0, false],
+	["tambour", 6.6, 28.6, 160, 1.0, -1, 0, false],
+	["chat", 10.6, 20.3, -120, 1.0, 0, 0, false],
+	["fleurs_pres", 7.6, 21.4, 0, 1.0, 0, 0, false],
+	["fleurs_pres", 10.9, 24.3, 80, 1.1, 1, 0, false],
+	["fleurs_pres", 12.6, 19.9, 200, 0.9, 2, 0, false],
+	["fleurs_pres", 15.6, 22.9, 30, 1.0, 0, 0, false],
+	["fleurs_pres", 8.3, 28.9, 140, 1.1, 3, 0, false],
+	["fleurs_pres", 16.0, 26.3, 260, 1.0, 1, 0, false],
+	# Devant la grande maison : pots, seau, bûcher ; sur l'engawa, le chat et sa lanterne.
+	["pot_arbuste", -3.3, 0.8, 0, 1.0, 0, 0, false],
+	["pot_fleurs", -3.5, 2.1, 40, 1.0, 2, 1, false],
+	["seau", -2.5, 0.7, 20, 1.0, -1, 0, false],
+	["buches", 2.6, -4.6, 90, 1.0, -1, 0, false],
+	["tonneau", 2.2, -1.6, 0, 1.0, -1, 0, false],
+	["chat", -9.7, 1.5, 150, 1.0, 1, 1, true],
+	["andon", -7.0, 0.9, 0, 1.0, -1, 0, true],
+	["bonsai", -10.7, 0.9, 20, 1.0, 1, 0, true],
+	["lanterne_neige", -5.6, 8.3, 30, 1.0, -1, 0, false],
+	["koinobori", 7.4, 0.6, 200, 1.0, 0, 0, false],
+	# La seconde maison : fleurs à la porte, linge qui sèche, nichoir.
+	["pot_fleurs", 13.5, 4.7, 0, 1.0, 0, 0, false],
+	["pot_fleurs", 16.4, 4.7, 90, 1.0, 3, 2, false],
+	["sechoir", 21.6, 0.6, 80, 1.0, 1, 0, false],
+	["nichoir", 20.4, 6.8, 190, 1.0, 2, 0, false],
+	# Le kura et ses réserves, la tour et ses braseros.
+	["tonneaux_sake", 24.0, -4.2, 90, 1.0, 0, 0, false],
+	["caisses", 23.9, -8.3, 10, 1.0, -1, 2, false],
+	["jarre", 23.5, -7.0, 0, 1.0, 5, 1, false],
+	["brasero", -23.0, -4.9, 0, 1.0, -1, 0, false],
+	["brasero", -19.7, -4.9, 0, 1.0, -1, 0, false],
+	# L'étang : table de thé sur la terrasse, barque, lanternes et nénuphars sur l'eau.
+	["table_basse", -27.2, 19.9, 0, 1.0, 1, 0, true],
+	["andon", -25.2, 18.5, 0, 1.0, -1, 0, true],
+	["pas_japonais", -22.5, 20.9, 30, 1.0, -1, 0, false],
+	["pas_japonais", -23.2, 20.3, 110, 1.0, -1, 1, false],
+	["lanterne_neige", -26.3, 16.2, 210, 1.0, -1, 0, false],
+	["shishi", -29.5, 12.9, 160, 1.0, -1, 0, false],
+	["rocher_mousse", -27.5, 14.3, 40, 1.0, -1, 1, false],
+	["rocher_mousse", -26.8, 23.8, 200, 0.9, -1, 2, false],
+	["barque", -38.0, 20.0, 50, 1.0, -1, 0, false],
+	["lanterne_flottante", -34.0, 18.5, 0, 1.0, 1, 0, false],
+	["lanterne_flottante", -36.5, 23.0, 40, 1.0, 0, 0, false],
+	["lanterne_flottante", -40.2, 17.4, 90, 1.0, 3, 0, false],
+	["lanterne_flottante", -41.6, 22.4, 10, 1.0, 1, 0, false],
+	["lanterne_flottante", -33.4, 23.8, 70, 1.0, 2, 0, false],
+	["nenuphar", -31.9, 17.3, 0, 1.0, 0, 0, false],
+	["nenuphar", -32.7, 21.6, 120, 1.1, 1, 1, false],
+	["nenuphar", -39.0, 24.6, 240, 1.0, 0, 2, false],
+	["nenuphar", -42.6, 19.2, 60, 0.9, 4, 0, false],
+	# Le long du chemin de l'étang : petit sanctuaire et ses Jizō.
+	["hokora", -9.6, 29.8, 180, 1.0, -1, 0, false],
+	["jizo", -8.3, 29.5, 185, 1.0, 0, 0, false],
+	["jizo", -10.8, 29.6, 175, 1.0, 0, 1, false],
+	["cairn", -17.2, 27.6, 0, 1.0, -1, 0, false],
+	# Le potager : épouvantail et meules.
+	["epouvantail", -23.5, 39.6, 170, 1.0, 1, 0, false],
+	["meule", -12.4, 40.6, 0, 1.0, -1, 0, false],
+	["meule", -10.9, 43.2, 90, 0.85, -1, 0, false],
+	# Un cerisier et son banc au bout du pré, des bambous derrière le kura.
+	["arbre_sakura", 21.0, 28.0, 40, 0.6, -1, 0, false],
+	["banc", 19.4, 26.4, 130, 1.0, -1, 0, false],
+	["bambous", 34.6, -2.0, 0, 1.0, -1, 0, false],
+	["bambous", 35.5, -3.6, 90, 1.1, -1, 0, false],
+	["bambous", 34.9, -5.2, 200, 0.9, -1, 0, false],
+	["bambous", 35.9, -6.6, 300, 1.0, -1, 0, false],
+]
+
+## Vrai une fois le décor de départ posé (ou écarté par un chargement).
+var decor_ready := false
+var _decor_token := 0
+
+
+## Pose le décor de départ quand le hameau est sorti de terre.
+func _dress_village(count: int) -> void:
+	_decor_token += 1
+	var token := _decor_token
+	var deadline := Time.get_ticks_msec() + 90000
+	while Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		if token != _decor_token:
+			return
+		var built := site.ids().size() >= count
+		for id in site.ids():
+			var node := site.node_of(id)
+			built = built and node != null and not node.last_stats.is_empty() and node.scale.y > 0.995
+		if built:
+			break
+	if token != _decor_token:
+		return
+	var rows := []
+	for d: Array in VILLAGE_DECOR:
+		var kind: String = d[0]
+		var support := decor_layer.support_at(d[1], d[2]) if d[7] else {"on": 0, "lift": 0.0}
+		var pal := BastideDecorCatalog.palette(kind)
+		var tint := ""
+		if int(d[5]) >= 0 and not pal.is_empty():
+			tint = (pal[mini(int(d[5]), pal.size() - 1)] as Color).to_html(false)
+		elif BastideDecorCatalog.default_tint(kind).a > 0.0:
+			tint = BastideDecorCatalog.default_tint(kind).to_html(false)
+		rows.append([kind, d[1], support["lift"], d[2], deg_to_rad(d[3]), d[4], tint, d[6], support["on"]])
+	decor_layer.add_rows(rows)
+	decor_ready = true
+
+
 func _ready() -> void:
+	_setup_decor()
 	_build_ui()
 	_frontier()
 	tool.style = JAPANESE
@@ -131,6 +288,9 @@ func _ready() -> void:
 	tool.placed.connect(func(_k: String) -> void: ambience.play_place())
 	tool.edited.connect(func() -> void: ambience.play_edit())
 	tool.removed.connect(func(_k: String) -> void: ambience.play_remove())
+	decor_tool.tool_changed.connect(func(_t: int) -> void: _refresh_decor())
+	decor_tool.brush_changed.connect(_refresh_decor)
+	decor_tool.selection_changed.connect(func(_id: int) -> void: _refresh_decor())
 	site.structure_changed.connect(func(_id: int) -> void: _refresh_selection())
 	camera.walking_changed.connect(_on_walking)
 	var day := get_node_or_null("JourNuit") as BastideDayNight
@@ -147,7 +307,11 @@ func _ready() -> void:
 		var data := _starting_village()
 		for i in data.size():
 			data[i]["id"] = i + 1
-		site.from_data(data, true, 0.3))
+		site.from_data(data, true, 0.3)
+		if data.is_empty() or OS.has_environment("BASTIDE_NO_DECOR"):
+			decor_ready = true
+		else:
+			_dress_village(data.size()))
 	_show_hint(tool.current_hint())
 
 
@@ -194,12 +358,39 @@ func _frontier() -> void:
 
 # --- Sauvegarde -----------------------------------------------------------------
 
+## Tout le hameau en données simples : les structures et les objets de décor.
+func save_data() -> Dictionary:
+	return {"version": 2, "structures": site.to_data(), "decor": decor_layer.to_data()}
+
+
+## Remet le hameau dans l'état de `data` (format actuel, ou l'ancien : la seule
+## liste des structures). Renvoie false si les données sont illisibles.
+func load_data(data: Variant, stagger := 0.25) -> bool:
+	var structures: Variant = data
+	var objects: Variant = []
+	if data is Dictionary:
+		structures = (data as Dictionary).get("structures")
+		objects = (data as Dictionary).get("decor", [])
+	if not structures is Array:
+		return false
+	tool.select(-1)
+	decor_tool.select(-1)
+	_decor_token += 1   # le décor de départ ne viendra plus se poser par-dessus
+	decor_ready = true
+	# Une grande ville ne met pas une minute à reparaître : l'arrivée dure 3 s au plus.
+	var n := (structures as Array).size()
+	site.from_data(structures, true, minf(stagger, 3.0 / maxf(n, 1.0)))
+	decor_layer.from_data(objects if objects is Array else [])
+	tool.clear_history()
+	return true
+
+
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
 		_toast_msg("Impossible d'enregistrer")
 		return
-	f.store_string(JSON.stringify(site.to_data(), "\t"))
+	f.store_string(JSON.stringify(save_data(), "\t"))
 	_toast_msg("Hameau enregistré")
 
 
@@ -207,14 +398,210 @@ func _load() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
 		_toast_msg("Aucun hameau enregistré pour l'instant")
 		return
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-	if not data is Array:
+	if not load_data(JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))):
 		_toast_msg("Fichier illisible")
 		return
-	tool.select(-1)
-	site.from_data(data, true, 0.25)
-	tool.clear_history()
 	_toast_msg("Hameau rechargé")
+
+
+# --- Objets de décor ------------------------------------------------------------
+
+func _setup_decor() -> void:
+	decor_layer = BastideDecorLayer.new()
+	decor_layer.name = "Objets"
+	decor_layer.site = site
+	add_child(decor_layer)
+	decor_tool = BastideDecorTool.new()
+	decor_tool.name = "OutilDecor"
+	decor_tool.build = tool
+	decor_tool.layer = decor_layer
+	add_child(decor_tool)
+	decor_icons = BastideDecorIcons.new()
+	decor_icons.name = "Vignettes"
+	add_child(decor_icons)
+	# Les lanternes posées éclairent, l'herbe s'écarte sous les objets.
+	var life := get_node_or_null("Vie") as BastideLife
+	if life:
+		life.decor = decor_layer
+	var grass := get_node_or_null("Herbe") as BastideGrass
+	if grass:
+		grass.decor = decor_layer
+
+
+## Panneau du catalogue : gestes (main, gomme), catégories, vignettes, réglages.
+func _build_decor_ui(root: Control) -> void:
+	_decor_panel = PanelContainer.new()
+	_decor_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_KEEP_SIZE, 84)
+	_decor_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_decor_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_decor_panel.visible = false
+	_decor_panel.modulate.a = 0.0
+	root.add_child(_decor_panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	_decor_panel.add_child(vb)
+	# Ligne 1 : les gestes, puis les catégories.
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 4)
+	top.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(top)
+	_decor_hand = _button(top, "Main", func() -> void: decor_tool.tool = BastideDecorTool.Tool.HAND, true)
+	_decor_hand.tooltip_text = "Prendre un objet posé : le déplacer, le tourner, le recolorer"
+	_decor_eraser = _button(top, "Gomme  X", func() -> void: decor_tool.tool = BastideDecorTool.Tool.ERASER, true)
+	_decor_eraser.tooltip_text = "Retirer les objets en passant dessus"
+	_sep(top)
+	for c: Array in BastideDecorCatalog.CATEGORIES:
+		var key: String = c[0]
+		_decor_tabs[key] = _button(top, c[1], func() -> void: _show_decor_cat(key), true)
+	# Ligne 2 : les vignettes de la catégorie.
+	_decor_grid = GridContainer.new()
+	_decor_grid.columns = 12
+	_decor_grid.add_theme_constant_override("h_separation", 4)
+	_decor_grid.add_theme_constant_override("v_separation", 4)
+	_decor_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(_decor_grid)
+	# Ligne 3 : réglages de l'objet en main ou sélectionné.
+	_decor_opts = HBoxContainer.new()
+	_decor_opts.add_theme_constant_override("separation", 4)
+	_decor_opts.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(_decor_opts)
+	_decor_name = Label.new()
+	_decor_name.add_theme_font_size_override("font_size", 16)
+	_decor_opts.add_child(_decor_name)
+	_button(_decor_opts, "−", func() -> void: decor_tool.resize(-1)).tooltip_text = "Plus petit"
+	_button(_decor_opts, "+", func() -> void: decor_tool.resize(1)).tooltip_text = "Plus grand"
+	_decor_turn = HBoxContainer.new()
+	_decor_turn.add_theme_constant_override("separation", 4)
+	_decor_opts.add_child(_decor_turn)
+	var turn_label := Label.new()
+	turn_label.text = "   Tourner"
+	_decor_turn.add_child(turn_label)
+	_button(_decor_turn, "‹", func() -> void: decor_tool.turn(1)).tooltip_text = "Vers la gauche (Maj + molette)"
+	_button(_decor_turn, "›", func() -> void: decor_tool.turn(-1)).tooltip_text = "Vers la droite (Maj + molette)"
+	_decor_shape = _button(_decor_opts, "Autre forme  R", decor_tool.next_variant)
+	_decor_swatches = HBoxContainer.new()
+	_decor_swatches.add_theme_constant_override("separation", 5)
+	_decor_opts.add_child(_decor_swatches)
+	_decor_remove = _button(_decor_opts, "Retirer", decor_tool.delete_selected)
+	_show_decor_cat(_decor_cat)
+
+
+func _show_decor_cat(key: String) -> void:
+	_decor_cat = key
+	for k: String in _decor_tabs:
+		(_decor_tabs[k] as Button).set_pressed_no_signal(k == key)
+	for c in _decor_grid.get_children():
+		_decor_grid.remove_child(c)
+		c.queue_free()
+	_decor_items.clear()
+	for kind: String in BastideDecorCatalog.kinds(key):
+		var b := Button.new()
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(66, 66)
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		b.tooltip_text = BastideDecorCatalog.display_name(kind)
+		# Un fond à peine teinté : les objets clairs (pierre, papier) se détachent.
+		var back := StyleBoxFlat.new()
+		back.bg_color = Color(INK, 0.07)
+		back.set_corner_radius_all(11)
+		b.add_theme_stylebox_override("normal", back)
+		var pic := TextureRect.new()
+		pic.texture = decor_icons.texture(kind)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pic.offset_left = 3
+		pic.offset_top = 3
+		pic.offset_right = -3
+		pic.offset_bottom = -3
+		b.add_child(pic)
+		b.pressed.connect(func() -> void: decor_tool.set_brush(kind))
+		_decor_grid.add_child(b)
+		_decor_items[kind] = b
+	_refresh_decor()
+
+
+## Une pastille de couleur de la palette.
+func _swatch(c: Color, current: bool, on_pick: Callable = Callable()) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(26, 26)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for state in ["normal", "hover", "pressed"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = c
+		sb.set_corner_radius_all(13)
+		sb.set_content_margin_all(0)
+		sb.set_border_width_all(3 if current else 1)
+		sb.border_color = INK if current else Color(INK, 0.25)
+		if state == "hover" and not current:
+			sb.set_border_width_all(2)
+			sb.border_color = Color(INK, 0.6)
+		b.add_theme_stylebox_override(state, sb)
+	b.pressed.connect(on_pick if on_pick.is_valid() else func() -> void: decor_tool.set_tint(c))
+	return b
+
+
+func _refresh_decor() -> void:
+	if _decor_panel == null or _hint == null:
+		return
+	var on := tool.mode == BastideBuildTool.Mode.DECOR and not camera.walking
+	if on != (_decor_panel.visible and _decor_panel.modulate.a > 0.5) or (_decor_tween and _decor_tween.is_running()):
+		if _decor_tween:
+			_decor_tween.kill()
+		_decor_tween = create_tween()
+		if on:
+			_decor_panel.visible = true
+			_decor_tween.tween_property(_decor_panel, "modulate:a", 1.0, 0.2)
+		else:
+			_decor_tween.tween_property(_decor_panel, "modulate:a", 0.0, 0.15)
+			_decor_tween.tween_callback(func() -> void: _decor_panel.visible = false)
+	var cur := decor_tool.current()
+	var kind: String = cur["kind"]
+	_decor_hand.set_pressed_no_signal(decor_tool.tool == BastideDecorTool.Tool.HAND)
+	_decor_eraser.set_pressed_no_signal(decor_tool.tool == BastideDecorTool.Tool.ERASER)
+	var brush := decor_tool.tool == BastideDecorTool.Tool.BRUSH
+	for k: String in _decor_items:
+		(_decor_items[k] as Button).set_pressed_no_signal(brush and k == decor_tool.kind)
+	# Réglages : seulement quand il y a quelque chose à régler.
+	var has := kind != ""
+	_decor_opts.modulate.a = 1.0 if has else 0.0
+	for b in _decor_opts.find_children("*", "Button", true, false):
+		(b as Button).disabled = not has
+	if has:
+		var selected: bool = cur["selected"]
+		var scatter := BastideDecorCatalog.scatters(kind) and not selected
+		_decor_name.text = "%s  ·  %d %%  " % [BastideDecorCatalog.display_name(kind),
+				roundi(float(cur["size"]) / BastideDecorCatalog.default_scale(kind) * 100.0)]
+		_decor_turn.visible = not scatter
+		_decor_shape.visible = BastideDecorCatalog.variants(kind) > 1 or scatter
+		_decor_shape.text = "Autre tirage  R" if scatter else "Autre forme  R"
+		_decor_remove.visible = selected
+		for c in _decor_swatches.get_children():
+			_decor_swatches.remove_child(c)
+			c.queue_free()
+		var t: Color = cur["tint"]
+		for c: Color in BastideDecorCatalog.palette(kind):
+			var same := t.a > 0.0 and absf(c.r - t.r) + absf(c.g - t.g) + absf(c.b - t.b) < 0.02
+			_decor_swatches.add_child(_swatch(c, same))
+	_place_hint.call_deferred()
+
+
+## L'aide contextuelle se range au-dessus du panneau ouvert.
+func _place_hint() -> void:
+	var margin := 140.0
+	if tool.mode == BastideBuildTool.Mode.DECOR and not camera.walking:
+		margin = 84.0 + _decor_panel.get_combined_minimum_size().y + 14.0
+	if is_equal_approx(margin, _hint_margin):
+		return
+	_hint_margin = margin
+	var h := _hint.size.y
+	var tw := create_tween().set_parallel()
+	tw.tween_property(_hint, "offset_bottom", -margin, 0.2)
+	tw.tween_property(_hint, "offset_top", -margin - h, 0.2)
 
 
 # --- Interface ------------------------------------------------------------------
@@ -238,14 +625,16 @@ func _panel_style(alpha := 0.84) -> StyleBoxFlat:
 	return sb
 
 
-func _theme() -> Theme:
+## `margin` : marge à gauche et à droite du texte des boutons (la barre d'outils,
+## très garnie, en prend une plus étroite).
+func _theme(margin := 14) -> Theme:
 	var t := Theme.new()
 	t.default_font_size = 16
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = Color(1, 1, 1, 0)
 	normal.set_corner_radius_all(11)
-	normal.content_margin_left = 14
-	normal.content_margin_right = 14
+	normal.content_margin_left = margin
+	normal.content_margin_right = margin
 	normal.content_margin_top = 7
 	normal.content_margin_bottom = 7
 	var hover := normal.duplicate() as StyleBoxFlat
@@ -342,7 +731,8 @@ func _build_ui() -> void:
 	bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(bar)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 4)
+	hb.add_theme_constant_override("separation", 2)
+	hb.theme = _theme(9)
 	bar.add_child(hb)
 	_mode_buttons[BastideBuildTool.Mode.WALL] = _button(hb, "Muret  1", func() -> void: tool.mode = BastideBuildTool.Mode.WALL, true)
 	_mode_buttons[BastideBuildTool.Mode.HOUSE] = _button(hb, "Maison  2", func() -> void: tool.mode = BastideBuildTool.Mode.HOUSE, true)
@@ -355,6 +745,8 @@ func _build_ui() -> void:
 	_mode_buttons[BastideBuildTool.Mode.FARM] = _button(hb, "Champ  H", func() -> void: tool.mode = BastideBuildTool.Mode.FARM, true)
 	_mode_buttons[BastideBuildTool.Mode.HILL] = _button(hb, "Colline  K", func() -> void: tool.mode = BastideBuildTool.Mode.HILL, true)
 	_mode_buttons[BastideBuildTool.Mode.PLATEAU] = _button(hb, "Palier  L", func() -> void: tool.mode = BastideBuildTool.Mode.PLATEAU, true)
+	_mode_buttons[BastideBuildTool.Mode.DECOR] = _button(hb, "Décor  O", func() -> void: tool.mode = BastideBuildTool.Mode.DECOR, true)
+	(_mode_buttons[BastideBuildTool.Mode.DECOR] as Button).tooltip_text = "Poser des objets : lanternes, bancs, pots, arbres, fleurs…"
 	_sep(hb)
 	_undo_btn = _button(hb, "Annuler", tool.undo)
 	_redo_btn = _button(hb, "Rétablir", tool.redo)
@@ -445,9 +837,13 @@ func _build_ui() -> void:
 	_sel_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_sel_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	root.add_child(_sel_panel)
+	var svb2 := VBoxContainer.new()
+	svb2.add_theme_constant_override("separation", 4)
+	_sel_panel.add_child(svb2)
 	var shb := HBoxContainer.new()
 	shb.add_theme_constant_override("separation", 4)
-	_sel_panel.add_child(shb)
+	shb.alignment = BoxContainer.ALIGNMENT_CENTER
+	svb2.add_child(shb)
 	_floor_box = HBoxContainer.new()
 	shb.add_child(_floor_box)
 	_button(_floor_box, "Étage −", func() -> void: tool.change_floors(-1))
@@ -455,6 +851,8 @@ func _build_ui() -> void:
 	_button(_floor_box, "Silhouette  G", tool.cycle_silhouette)
 	_button(shb, "Autre variation  R", tool.reroll_selected)
 	_button(shb, "Retirer", tool.delete_selected)
+
+	_build_decor_ui(root)
 
 	# Aide contextuelle, au-dessus de tout le reste.
 	_hint = Label.new()
@@ -496,7 +894,7 @@ func _build_ui() -> void:
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(title)
 	var keys := Label.new()
-	keys.text = "Clic droit + souris : tourner   ·   molette : zoomer\nZQSD : glisser   ·   A / E : pivoter   ·   F : recentrer\n1 à 5, T, B : outils   ·   Tab : style   ·   V : variante (muret, forêt)   ·   G : silhouette   ·   P : promenade\nCtrl+S / Ctrl+O : enregistrer / recharger   ·   M : son   ·   H : masquer"
+	keys.text = "Clic droit + souris : tourner   ·   molette : zoomer\nZQSD : glisser   ·   A / E : pivoter   ·   F : recentrer\n1 à 5, T, B : outils   ·   O : décor   ·   Tab : style   ·   V : variante (muret, forêt)   ·   G : silhouette   ·   P : promenade\nCtrl+S / Ctrl+O : enregistrer / recharger   ·   M : son   ·   H : masquer"
 	keys.add_theme_font_size_override("font_size", 13)
 	keys.add_theme_color_override("font_color", Color(1, 0.98, 0.94, 0.92))
 	keys.add_theme_color_override("font_shadow_color", Color(0.15, 0.1, 0.05, 0.5))
@@ -553,6 +951,7 @@ func _refresh_mode() -> void:
 		(_farm_buttons[k] as Button).set_pressed_no_signal(k == int(tool.farm_kind))
 	_refresh_style_buttons()
 	_refresh_selection()
+	_refresh_decor()
 
 
 func _refresh_selection() -> void:
@@ -606,6 +1005,8 @@ func _on_walking(on: bool) -> void:
 		tool.cancel_draft()
 		tool.select(-1)
 	tool.set_process_unhandled_input(not on)
+	decor_tool.set_suspended(on)
+	_refresh_decor()
 	if on:
 		_show_hint("Promenade : ZQSD pour marcher (Maj pour courir) · clic droit + souris pour regarder · P ou Échap pour remonter")
 	else:

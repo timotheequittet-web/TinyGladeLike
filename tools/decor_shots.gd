@@ -1,0 +1,200 @@
+extends SceneTree
+## Planches du catalogue de décor : chaque objet posé sur une grille, par catégorie,
+## dans un petit studio (sol, soleil, ciel) qui se rend vite même sans carte graphique.
+##   godot --path . -s tools/decor_shots.gd -- <dossier_sortie> [catégorie] [nuit]
+## Sans affichage (--headless) : liste des objets et de leurs triangles, sans image.
+##
+## Avec « hameau » à la place de la catégorie : le hameau de départ et son décor,
+## dans le vrai jeu, à l'heure donnée (17.4 par défaut ; 21.5 : la nuit).
+##   godot --path . -s tools/decor_shots.gd -- <dossier_sortie> hameau [heure] [vues…]
+## Variables d'environnement : WITH_UI (garder l'interface), DECOR_UI=<objet> (ouvrir
+## le mode Décor avec cet objet en main).
+
+var out_dir := "/tmp/decor"
+var only := ""
+var night := false
+
+
+func _init() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out_dir = args[0]
+	if args.size() > 1:
+		only = args[1]
+	night = args.size() > 2
+	_run.call_deferred()
+
+
+## Le hameau décoré, dans la scène du jeu.
+func _hameau(args: PackedStringArray) -> void:
+	var hour := float(args[2]) if args.size() > 2 else 17.4
+	var wanted := args.slice(3)
+	var scene: Node = (load("res://demos/04_runtime/runtime_demo.tscn") as PackedScene).instantiate()
+	root.add_child(scene)
+	current_scene = scene
+	var cam: Camera3D = scene.get_node("Camera")
+	var site: BastideBuildSite = scene.get_node("Chantier")
+	(scene.get_node("Interface") as CanvasLayer).visible = OS.has_environment("WITH_UI")
+	var gfx: Node = scene.get_node_or_null("Graphismes")
+	if gfx:
+		gfx.set("auto_apply", false)
+		gfx.call("apply", 2, false)
+	var day := scene.get_node("JourNuit") as BastideDayNight
+	day.running = false
+	day.hour = hour
+	cam.set_process(false)
+	if cam.attributes is CameraAttributesPractical:
+		(cam.attributes as CameraAttributesPractical).dof_blur_far_enabled = false
+		(cam.attributes as CameraAttributesPractical).dof_blur_near_enabled = false
+	var t0 := Time.get_ticks_msec()
+	while not bool(scene.get("decor_ready")) and Time.get_ticks_msec() - t0 < 300000:
+		await process_frame
+	var layer: BastideDecorLayer = scene.get("decor_layer")
+	print("hameau décoré en ", (Time.get_ticks_msec() - t0) / 1000.0, " s  ·  ", layer.stats())
+	for i in 40:
+		await process_frame
+	var tool: BastideBuildTool = scene.get_node("Outil")
+	if OS.has_environment("DECOR_UI"):
+		tool.mode = BastideBuildTool.Mode.DECOR
+		(scene.get("decor_tool") as BastideDecorTool).set_brush(OS.get_environment("DECOR_UI"))
+	for i in 30:
+		await process_frame
+	if DisplayServer.get_name() == "headless":
+		# Laisse finir les fils de calcul (niveaux de détail) avant de fermer.
+		await create_timer(0.5).timeout
+		for id: int in layer.ids():
+			var it := layer.get_item(id)
+			if int(it["on"]) > 0 or float((it["pos"] as Vector3).y) > 0.0:
+				print("  porté : ", it["kind"], " sur ", it["on"], " à ", snappedf((it["pos"] as Vector3).y, 0.01), " m")
+		quit()
+		return
+	var field := BastideTerrain.find(site).field
+	# [œil (x, hauteur au-dessus du sol visé, z), cible (x, hauteur, z), champ, nom]
+	var views := [
+		[Vector3(2, 26, 52), Vector3(3, 0, 12), 50.0, "d_ensemble"],
+		[Vector3(1.5, 5.5, 34.5), Vector3(11, 1.0, 22), 52.0, "d_marche"],
+		[Vector3(-0.2, 3.2, 38.5), Vector3(-0.4, 1.6, 20), 48.0, "d_chemin"],
+		[Vector3(-5, 4.5, 10.5), Vector3(-7.0, 1.6, 0.5), 52.0, "d_engawa"],
+		[Vector3(-19.5, 5.5, 27.5), Vector3(-32, 0.3, 19), 52.0, "d_etang"],
+		[Vector3(20.5, 2.6, 4.5), Vector3(25.5, 1.3, -6), 50.0, "d_kura"],
+		[Vector3(3, 70, 14), Vector3(3, 0, 8), 55.0, "d_dessus"],
+	]
+	for v: Array in views:
+		if not wanted.is_empty() and not wanted.has(String(v[3])):
+			continue
+		var target: Vector3 = v[1]
+		var g := field.height(target.x, target.z)
+		cam.fov = v[2]
+		var eye: Vector3 = v[0]
+		cam.look_at_from_position(Vector3(eye.x, g + eye.y, eye.z), Vector3(target.x, g + target.y, target.z),
+				Vector3.UP if String(v[3]) != "d_dessus" else Vector3(0, 0, -1))
+		for i in 24:
+			await process_frame
+		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join("%s_%s.png" % [v[3], ("%.1f" % hour).replace(".", "h")]))
+		print("capture ", v[3])
+	quit()
+
+
+func _run() -> void:
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	if only == "hameau":
+		await _hameau(OS.get_cmdline_user_args())
+		return
+	var total := 0
+	for k: String in BastideDecorCatalog.kinds():
+		var line := "%-20s" % k
+		for v in BastideDecorCatalog.variants(k):
+			var t := BastideDecorCatalog.triangles(k, v)
+			total += t
+			line += " %6d" % t
+		print(line, "   r ", snappedf(BastideDecorCatalog.radius(k), 0.01), " h ", snappedf(BastideDecorCatalog.height(k), 0.01))
+	print("TOTAL triangles (toutes variantes) : ", total, "  ·  objets : ", BastideDecorCatalog.kinds().size())
+	if DisplayServer.get_name() == "headless":
+		quit()
+		return
+	var world := Node3D.new()
+	root.add_child(world)
+	var env := Environment.new()
+	var sky := Sky.new()
+	var psm := ProceduralSkyMaterial.new()
+	psm.sky_top_color = Color(0.3, 0.45, 0.7)
+	psm.sky_horizon_color = Color(0.75, 0.8, 0.85)
+	psm.ground_bottom_color = Color(0.3, 0.32, 0.28)
+	psm.ground_horizon_color = Color(0.75, 0.8, 0.85)
+	sky.sky_material = psm
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.25 if night else 1.0
+	env.background_energy_multiplier = 0.08 if night else 1.0
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48, 35, 0)
+	sun.light_energy = 0.12 if night else 1.25
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 120.0
+	world.add_child(sun)
+	var ground := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(400, 400)
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.42, 0.5, 0.3)
+	gm.roughness = 1.0
+	pm.material = gm
+	ground.mesh = pm
+	world.add_child(ground)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.current = true
+	BastideDecorCatalog.material().set_shader_parameter("lamp", 1.0 if night else 0.0)
+	var holder := Node3D.new()
+	world.add_child(holder)
+	for cat: Array in BastideDecorCatalog.CATEGORIES:
+		if only != "" and only != cat[0]:
+			continue
+		for c in holder.get_children():
+			c.free()
+		var cells: Array = []
+		for k: String in BastideDecorCatalog.kinds(cat[0]):
+			var nv := BastideDecorCatalog.variants(k)
+			for v in (nv if not BastideDecorCatalog.is_tree(k) else 1):
+				cells.append([k, v])
+		var big: bool = cat[0] == "arbres"
+		var step := 13.0 if big else 3.4
+		var cols := 5 if big else 6
+		var rows := ceili(float(cells.size()) / cols)
+		for i in cells.size():
+			var k: String = cells[i][0]
+			var v: int = cells[i][1]
+			var pal := BastideDecorCatalog.palette(k)
+			var tint := BastideDecorCatalog.default_tint(k)
+			if not pal.is_empty() and v > 0:
+				tint = pal[(int(BastideDecorCatalog.entry(k).get("tint", 0)) + v) % pal.size()]
+			var n := BastideDecorCatalog.make_node(k, v, tint, BastideDecorCatalog.default_scale(k))
+			for g in n.get_children():
+				(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			n.position = Vector3((i % cols - (cols - 1) * 0.5) * step, 0, (i / cols) * step * 1.25)
+			n.rotation.y = -0.5
+			holder.add_child(n)
+			var lab := Label3D.new()
+			lab.text = "%s%s" % [k, "" if v == 0 else " #%d" % v]
+			lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lab.pixel_size = 0.006 if not big else 0.025
+			lab.position = n.position + Vector3(0, 0.02, step * 0.5)
+			lab.no_depth_test = true
+			lab.modulate = Color(1, 1, 0.9)
+			holder.add_child(lab)
+		var depth := (rows - 1) * step * 1.25
+		var span := cols * step
+		cam.fov = 38.0
+		var dist := (span * 0.5 + 0.5) / tan(deg_to_rad(31.0))
+		cam.look_at_from_position(Vector3(0, dist * 0.62, depth + dist * 0.72), Vector3(0, 0.3 if not big else 3.0, depth * 0.55))
+		for i in 12:
+			await process_frame
+		var name := "catalogue_%s%s.png" % [cat[0], "_nuit" if night else ""]
+		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join(name))
+		print("capture ", name)
+	quit()

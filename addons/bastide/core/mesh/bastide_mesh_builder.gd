@@ -267,6 +267,43 @@ func warp_since(since: Dictionary, fn: Callable) -> void:
 		surf.n = n
 
 
+## Une seule surface pour tous les rôles (objets de décor, voir BastideDecorCatalog) :
+## `uv_of` donne à chaque rôle la valeur écrite dans UV, lue par un shader commun
+## (matière, part de teinte). Sommets identiques fusionnés (maillage indexé).
+func commit_merged(uv_of: Dictionary, material: Material = null) -> ArrayMesh:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	var uv := PackedVector2Array()
+	for role in _surfaces:
+		var surf: Surface = _surfaces[role]
+		if surf.v.is_empty():
+			continue
+		v.append_array(surf.v)
+		n.append_array(surf.n)
+		c.append_array(surf.c)
+		var part := PackedVector2Array()
+		part.resize(surf.v.size())
+		part.fill(uv_of.get(role, Vector2.ZERO))
+		uv.append_array(part)
+	var mesh := ArrayMesh.new()
+	if v.is_empty():
+		return mesh
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = n
+	arrays[Mesh.ARRAY_COLOR] = c
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arrays)
+	st.index()
+	st.commit(mesh)
+	if material:
+		mesh.surface_set_material(0, material)
+	return mesh
+
+
 ## Construit l'ArrayMesh final. `materials` associe un rôle à un Material (optionnel).
 func commit(materials := {}) -> ArrayMesh:
 	var mesh := ArrayMesh.new()

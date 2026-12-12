@@ -453,9 +453,11 @@ static func tuft(kind: String, tint := Color.WHITE, scale := 1.0) -> Dictionary:
 ## Plante du jardin (hortensia, azalée, iris, fleurs, buisson, bambou) :
 ## massifs fleuris en petites cartes serrées, les autres en maillage plein.
 ## {mesh, mat, crown?, crown_mat?}
-static func plant(model: String, scale := 1.0) -> Dictionary:
+## `far` : version lointaine des massifs en cartes (trois fois moins de cartes, plus
+## grandes : même silhouette, bien moins de triangles), pour un second niveau de détail.
+static func plant(model: String, scale := 1.0, far := false) -> Dictionary:
 	scale = snappedf(scale, 0.1)
-	var key := "plant/%s/%.1f" % [model, scale]
+	var key := "plant/%s/%.1f%s" % [model, scale, "/far" if far else ""]
 	_mutex.lock()
 	var cached: Variant = _cache.get(key)
 	_mutex.unlock()
@@ -464,12 +466,17 @@ static func plant(model: String, scale := 1.0) -> Dictionary:
 	var arr := _scaled(arrays(model), scale, [])
 	var out := {}
 	if model.begins_with("hydrangea") or model.begins_with("azalea"):
-		var b := crown(key, arr, SHRUB)
+		var shrub: Dictionary = SHRUB
+		if far:
+			shrub = SHRUB.duplicate()
+			shrub["cover"] = float(SHRUB["cover"]) * 0.3
+			shrub["card"] = float(SHRUB["card"]) * 1.8
+		var b := crown(key, arr, shrub)
 		# Un cœur plein et sombre sous les fleurs : de près, l'arbuste a du volume
 		# au lieu d'un nuage de pétales.
 		out = {"mesh": b["crown"], "mat": b["crown_mat"], "trunk": _shrub_core(arr)}
 	elif model == "bush_1":
-		var b := crown(key, arr, {"kind": "leaf"})
+		var b := crown(key, arr, {"kind": "leaf", "cover": COVER * 0.3, "card": 1.8} if far else {"kind": "leaf"})
 		out = {"mesh": b["crown"], "mat": b["crown_mat"], "trunk": b["trunk"]}
 	else:
 		var mesh := ArrayMesh.new()

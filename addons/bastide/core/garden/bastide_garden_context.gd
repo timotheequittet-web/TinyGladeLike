@@ -134,6 +134,37 @@ static func _rect3(pts: PackedVector3Array, grow: float) -> Rect2:
 	return _rect2(flat, grow)
 
 
+## Copie indépendante, pour un calcul en arrière-plan. Certaines requêtes gardent
+## une grille ou un contour dans les entrées (clés « _… », voir
+## BastideWildScatter.dist_near) : deux fils qui partageraient le même contexte
+## écriraient dans les mêmes dictionnaires. La copie repart sans ces caches.
+func copy() -> BastideGardenContext:
+	var c := BastideGardenContext.new()
+	c.houses = _fresh(houses)
+	c.walls = _fresh(walls)
+	c.paths = _fresh(paths)
+	c.fences = _fresh(fences)
+	c.gates = _fresh(gates)
+	c.plantings = _fresh(plantings)
+	c.terraces = _fresh(terraces)
+	c.ponds = _fresh(ponds)
+	c.farms = _fresh(farms)
+	return c
+
+
+static func _fresh(list: Array) -> Array:
+	var out: Array = []
+	for e: Dictionary in list:
+		var c := {}
+		for k: Variant in e:
+			if String(k).begins_with("_"):
+				continue
+			var v: Variant = e[k]
+			c[k] = v.duplicate(true) if v is Array or v is Dictionary else v
+		out.append(c)
+	return out
+
+
 # --- Requêtes ----------------------------------------------------------------------
 
 ## Toutes les portes : [{pos, out, width}], marches des terrasses comprises

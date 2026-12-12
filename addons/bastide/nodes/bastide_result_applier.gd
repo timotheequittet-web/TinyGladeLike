@@ -14,6 +14,11 @@ const BODY_NAME := &"_BastideBody"
 const MULTI_PREFIX := "_BastideMulti"
 const TREES_NAME := &"_BastideTrees"
 
+## Essais sans affichage : vrai, chaque groupe d'instances garde l'empreinte de ses
+## instances (meta « instances_key »). Le serveur de rendu factice ne retient ni
+## leurs places ni leur emprise : sans cela, deux résultats ne se comparent pas.
+static var keep_instance_keys := false
+
 
 ## keep_collision : laisse les collisions telles quelles (aperçu pendant un geste).
 static func apply(host: Node3D, result: BastideBuildResult, with_collision: bool, collision_layer := 1,
@@ -113,6 +118,8 @@ static func _apply_instances(host: Node3D, groups: Array) -> void:
 			if mm.use_custom_data:
 				mm.set_instance_custom_data(k, custom[k])
 		mmi.multimesh = mm
+		if keep_instance_keys:
+			mmi.set_meta(&"instances_key", hash(transforms) * 31 + hash(custom))
 		mmi.material_override = g["material"]
 		mmi.cast_shadow = g["shadow"]
 		mmi.set_meta(&"cast", g["shadow"])

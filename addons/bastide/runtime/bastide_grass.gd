@@ -43,6 +43,18 @@ const STYLE_NAMES := ["peinte", "naturelle"]
 ## Matériau du sol (facultatif) : on lui donne `grass_center` et `grass_far` pour
 ## qu'il s'assombrisse sous l'herbe.
 @export var ground_material: ShaderMaterial
+## Calque des objets de décor : l'herbe s'écarte sous les objets posés (rochers,
+## pas japonais, étals…).
+@export var decor: BastideDecorLayer:
+	set(value):
+		if decor == value:
+			return
+		if decor and decor.ground_changed.is_connected(_decor_moved):
+			decor.ground_changed.disconnect(_decor_moved)
+		decor = value
+		if decor:
+			decor.ground_changed.connect(_decor_moved)
+		_mask_dirty = true
 @export_group("Anneau proche")
 @export var near_radius := 26.0
 @export var near_tile := 6.0
@@ -98,6 +110,7 @@ var _viewport: SubViewport
 var _canvas: Node2D
 var _blockers: Array = []   # [Vector4(x, z, rx, rz), force]
 var _mask_dirty := true
+var _mask_wait := 0.0   # redessin différé (objets de décor posés à la chaîne)
 var _near_meshes: Array[ArrayMesh] = []
 var _far_meshes: Array[ArrayMesh] = []
 var _lod_timer := 0.0
@@ -178,6 +191,12 @@ func _build_rings() -> void:
 	_far_cell = Vector2i(1 << 30, 0)
 
 
+## Un objet de décor a bougé : le masque se redessine un instant plus tard, une
+## seule fois pour tout un trait de pinceau.
+func _decor_moved() -> void:
+	_mask_wait = 0.25
+
+
 ## Une zone où l'herbe ne pousse pas (un étang, un rocher…) : ellipse en monde.
 func add_blocker(center: Vector3, radii: Vector2, strength := 1.0) -> void:
 	_blockers.append([Vector4(center.x, center.z, radii.x, radii.y), strength])
@@ -219,6 +238,10 @@ func _process(_delta: float) -> void:
 		_lod_timer = 0.15
 		_update_lods(c)
 	_follow_mask(c)
+	if _mask_wait > 0.0:
+		_mask_wait -= _delta
+		if _mask_wait <= 0.0:
+			_mask_dirty = true
 	if _mask_dirty:
 		_mask_dirty = false
 		_canvas.queue_redraw()
@@ -516,6 +539,11 @@ func _draw_mask() -> void:
 			var a := TAU * i / 32.0
 			pts.append(_pxv(Vector2(e.x + cos(a) * e.z, e.y + sin(a) * e.w)))
 		_canvas.draw_colored_polygon(pts, Color(1, 1, 1, float(b[1])))
+	if decor:
+		for d: Vector3 in decor.grass_discs(mask_rect.grow(2.0)):
+			var at := _pxv(Vector2(d.x, d.y))
+			_canvas.draw_circle(at, (d.z + 0.25) * k, Color(1, 1, 1, 0.45))
+			_canvas.draw_circle(at, maxf(d.z * k, 1.0), Color.WHITE)
 	if site == null:
 		return
 	var xf := site.global_transform

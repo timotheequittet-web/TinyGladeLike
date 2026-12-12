@@ -96,6 +96,14 @@ func _init() -> void:
 	_test_interior_terrain()
 	_test_trees_stay_outside()
 	_test_wild_edge_ground()
+	# Objets de décor posés à la main.
+	_test_decor_catalog()
+	_test_decor_layer()
+	_test_house_colors()
+	_test_town_store()
+	# Voisinage : qui doit se régénérer quand une structure change.
+	_test_neighbour_reach()
+	_test_context_copy()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -2315,3 +2323,411 @@ func _test_plateaus() -> void:
 	check(lo < -0.2, "le pied du mur descend jusqu'au sol (%.2f)" % lo)
 	var flat := BastidePlateauShape.build(poly, 0.2, Transform3D.IDENTITY, field, st, 3, [path], false)
 	check(int(flat.stats.get("stairs", 0)) == 0, "palier presque au ras du sol : pas d'escalier")
+
+
+func _test_decor_catalog() -> void:
+	print("Décor : catalogue des objets")
+	var cat := BastideDecorCatalog
+	var kinds := cat.kinds()
+	check(kinds.size() >= 60, "%d objets au catalogue" % kinds.size())
+	var by_cat := 0
+	for c: Array in cat.CATEGORIES:
+		by_cat += cat.kinds(c[0]).size()
+	check(by_cat == kinds.size(), "chaque objet est rangé dans une catégorie")
+	var bad_mesh := ""
+	var bad_size := ""
+	var heavy := ""
+	var drawn := 0
+	for k: String in kinds:
+		var e := cat.entry(k)
+		var hand_made := not (e.has("tree") or e.has("plant") or e.has("tuft"))
+		for v in cat.variants(k):
+			var parts := cat.parts(k, v, cat.default_scale(k), cat.default_tint(k))
+			if parts.is_empty():
+				bad_mesh += " %s/%d" % [k, v]
+				continue
+			if not hand_made:
+				continue
+			drawn += 1
+			# Un objet dessiné : une seule surface, un seul matériau, teinte par instance.
+			var m: ArrayMesh = parts[0]["mesh"]
+			if parts.size() != 1 or m.get_surface_count() != 1 or m.surface_get_material(0) != cat.material() or not bool(parts[0]["tinted"]):
+				bad_mesh += " %s/%d" % [k, v]
+				continue
+			var arr := m.surface_get_arrays(0)
+			var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+			var col: Variant = arr[Mesh.ARRAY_COLOR]
+			if col == null or uv.is_empty():
+				bad_mesh += " %s/%d(couleurs)" % [k, v]
+				continue
+			for u in uv:
+				if u.x < -0.01 or u.x > 8.01 or absf(u.x - roundf(u.x)) > 0.01 or (u.y != 0.0 and u.y != 1.0):
+					bad_mesh += " %s/%d(matière %.2f)" % [k, v, u.x]
+					break
+			if cat.triangles(k, v) > (1500 if cat.size_class(k) == cat.LARGE else 1200):
+				heavy += " %s/%d=%d" % [k, v, cat.triangles(k, v)]
+			# Le rayon et la hauteur annoncés (sélection à la souris) collent au maillage.
+			var box := m.get_aabb()
+			var h := float(e["h"])
+			var r := float(e["r"])
+			var reach := maxf(maxf(absf(box.position.x), absf(box.end.x)), maxf(absf(box.position.z), absf(box.end.z)))
+			# (les rochers s'enfoncent exprès dans le sol : pas de jour sous eux en pente)
+			var sunk := -1.0 if k.begins_with("rocher") else -0.35
+			if box.end.y < h * 0.6 or box.end.y > h * 1.5 or reach < r * 0.4 or reach > r * 2.2 or box.position.y < sunk:
+				bad_size += " %s/%d(h %.2f pour %.2f, r %.2f pour %.2f, pied %.2f)" % [k, v, box.end.y, h, reach, r, box.position.y]
+	check(bad_mesh == "", "chaque objet a son maillage, d'une seule surface au matériau commun%s" % bad_mesh)
+	check(bad_size == "", "tailles annoncées fidèles aux maillages (%d objets dessinés)%s" % [drawn, bad_size])
+	check(heavy == "", "objets dessinés légers (1200 triangles au plus, 1500 pour les grands)%s" % heavy)
+	check(cat.parts("banc", 0) == cat.parts("banc", 0), "un même objet n'est calculé qu'une fois (cache)")
+	# Arbres : la taille choisie s'arrondit à un cran de maillage, le reste passe dans l'instance.
+	var ok_scale := true
+	for sc in [0.4, 0.47, 0.6, 0.7, 0.93, 1.15]:
+		ok_scale = ok_scale and is_equal_approx(cat.mesh_scale("arbre_chene", sc) * cat.instance_scale("arbre_chene", sc), sc)
+	check(ok_scale and cat.bucket_key("arbre_chene", 0, 0.68, Color()) == cat.bucket_key("arbre_chene", 0, 0.72, Color()),
+			"arbres : quelques crans de maillage, l'instance porte le reste de l'échelle")
+	check(cat.bucket_key("banc", 0, 0.7, Color.RED) == cat.bucket_key("banc", 0, 1.4, Color.BLUE),
+			"objets dessinés : taille et teinte par instance, un seul groupe")
+	check(cat.scatters("rocher") and cat.scatters("arbre_sakura") and not cat.scatters("lanterne_pierre"),
+			"rochers, arbres et fleurs se sèment au hasard ; une lanterne garde son orientation")
+	check(cat.default_tint("lanterne_pierre").a == 0.0 and cat.default_tint("lampion").a > 0.0 and cat.palette("lampion").size() >= 5,
+			"palettes : le lampion se teinte, la lanterne de pierre non")
+	var far := BastideKitNature.plant("azalea_pink", 1.0, true)
+	var near := BastideKitNature.plant("azalea_pink")
+	var n_far := (far["mesh"] as ArrayMesh).surface_get_array_len(0)
+	var n_near := (near["mesh"] as ArrayMesh).surface_get_array_len(0)
+	check(n_far * 2 < n_near, "massifs fleuris : version lointaine bien plus légère (%d / %d sommets)" % [n_far, n_near])
+
+
+func _test_decor_layer() -> void:
+	print("Décor : calque des objets posés")
+	var L := BastideDecorLayer
+	var layer := BastideDecorLayer.new()
+	var a := layer.new_id()
+	layer.apply(a, L.make_item("lanterne_pierre", Vector3(2, 0, 3), 0.5))
+	var b := layer.new_id()
+	layer.apply(b, L.make_item("lampion", Vector3(-40, 0, 12), 0.0, 1.3, Color(0.2, 0.4, 0.9)))
+	var c := layer.new_id()
+	layer.apply(c, L.make_item("pas_japonais", Vector3(2.5, 0, 3.4), 1.0, 1.0, Color(0, 0, 0, -1), 2))
+	check(layer.count() == 3 and a != b and b != c, "trois objets posés, chacun son numéro")
+	check(layer.get_item(a)["kind"] == "lanterne_pierre" and is_equal_approx(layer.get_item(b)["scale"], 1.3)
+			and not layer.get_item(a).has("_xf"), "on relit un objet sans ses caches internes")
+	check(layer.get_item(999).is_empty() and not layer.has(999), "un numéro inconnu : rien")
+	layer.apply(layer.new_id(), {"kind": "n_existe_pas", "pos": Vector3.ZERO})
+	check(layer.count() == 3, "une sorte inconnue est refusée")
+	var big := L.make_item("banc", Vector3.ZERO, 0.0, 99.0)
+	check(is_equal_approx(big["scale"], BastideDecorCatalog.scale_limits("banc").y), "la taille reste dans ses bornes")
+	var st := layer.stats()
+	check(int(st["groups"]) == 3 and int(st["items"]) == 3, "un groupe par sorte d'objet et par case (%s)" % [st])
+	var d := layer.new_id()
+	layer.apply(d, L.make_item("lanterne_pierre", Vector3(4, 0, 5), 1.0, 0.8))
+	check(int(layer.stats()["groups"]) == 3, "deux lanternes voisines partagent le même groupe")
+	# Lumières et herbe.
+	check(layer.light_points(false).size() == 2 and layer.light_points(true).size() == 1,
+			"lanternes : deux grandes lumières, un lampion")
+	var lp := layer.light_points(false)[0]
+	check(absf(lp.y - 1.2) < 0.01 and Vector2(lp.x - 2.0, lp.z - 3.0).length() < 0.01, "la lumière est à la hauteur de la lanterne")
+	var discs := layer.grass_discs(Rect2(-10, -10, 20, 20))
+	check(discs.size() == 3, "l'herbe s'écarte sous les lanternes et le pas japonais proches (%d)" % discs.size())
+	# Sélection à la souris : un rayon qui descend sur la lanterne.
+	var hit := layer.pick(Vector3(2, 10, 13), (Vector3(2, 0.9, 3) - Vector3(2, 10, 13)).normalized())
+	check(int(hit.get("id", -1)) == a, "le rayon de la souris trouve la lanterne visée")
+	check(layer.pick(Vector3(20, 10, 13), Vector3(0, -1, 0)).is_empty(), "et rien dans l'herbe vide")
+	layer.set_hidden(a, true)
+	check(int(layer.pick(Vector3(2, 10, 13), (Vector3(2, 0.9, 3) - Vector3(2, 10, 13)).normalized()).get("id", -1)) != a,
+			"un objet tenu par l'outil ne se sélectionne pas deux fois")
+	layer.set_hidden(a, false)
+	var near := layer.ids_near(2.2, 3.2, 0.8)
+	check(near.has(a) and near.has(c) and not near.has(b) and not near.has(d), "la gomme ne prend que ce qui est sous elle")
+	# Sauvegarde : aller-retour fidèle.
+	var data := layer.to_data()
+	var json: Variant = JSON.parse_string(JSON.stringify(data))
+	var copy := BastideDecorLayer.new()
+	copy.from_data(json)
+	var same := copy.count() == layer.count()
+	for id: int in layer.ids():
+		var x := layer.get_item(id)
+		var found := false
+		for id2: int in copy.ids():
+			var y := copy.get_item(id2)
+			var tx: Color = x["tint"]
+			var ty: Color = y["tint"]
+			if x["kind"] == y["kind"] and (x["pos"] as Vector3).distance_to(y["pos"]) < 0.002 and absf(float(x["yaw"]) - float(y["yaw"])) < 0.002 \
+					and absf(float(x["scale"]) - float(y["scale"])) < 0.002 and int(x["variant"]) == int(y["variant"]) and int(x["on"]) == int(y["on"]) \
+					and (tx.a > 0.0) == (ty.a > 0.0) and absf(tx.r - ty.r) + absf(tx.g - ty.g) + absf(tx.b - ty.b) < 0.02:
+				found = true
+				break
+		same = same and found
+	check(same, "sauvegarde puis rechargement (JSON) : les mêmes objets (%d)" % copy.count())
+	# Historique : une liste de changements se fait et se défait.
+	var before := layer.get_item(a)
+	var after := before.duplicate()
+	after["pos"] = Vector3(30, 0, 30)
+	after["yaw"] = 1.0
+	var changes := [[a, before, after], [d, layer.get_item(d), null]]
+	layer.apply_changes(changes, true)
+	check(layer.count() == 3 and (layer.get_item(a)["pos"] as Vector3).is_equal_approx(Vector3(30, 0, 30)) and not layer.has(d),
+			"un changement groupé : déplacer l'une, retirer l'autre")
+	layer.apply_changes(changes, false)
+	check(layer.count() == 4 and (layer.get_item(a)["pos"] as Vector3).is_equal_approx(Vector3(2, 0, 3)) and layer.has(d),
+			"annuler : tout revient à sa place")
+	var seen := [0]
+	layer.changed.connect(func() -> void: seen[0] += 1)
+	layer.apply_changes(changes, true)
+	check(seen[0] == 1, "un changement groupé ne prévient qu'une fois")
+	layer.clear()
+	check(layer.count() == 0 and int(layer.stats()["instances"]) == 0 and layer.light_points(false).is_empty(), "tout retirer : plus rien")
+	# Beaucoup d'objets : poser reste instantané.
+	var t0 := Time.get_ticks_usec()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in 2000:
+		layer.apply(layer.new_id(), L.make_item("fleurs_pres" if i % 2 == 0 else "rocher", Vector3(rng.randf_range(-100, 100), 0, rng.randf_range(-100, 100)),
+				rng.randf() * TAU, 1.0, Color(0, 0, 0, -1), i % 3))
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	check(layer.count() == 2000 and ms < 600.0, "2000 objets posés en %.0f ms" % ms)
+	t0 = Time.get_ticks_usec()
+	for i in 200:
+		layer.pick(Vector3(rng.randf_range(-100, 100), 30, rng.randf_range(-100, 100)), Vector3(0.3, -1, 0.2).normalized())
+	var us := (Time.get_ticks_usec() - t0) / 200.0
+	check(us < 2500.0, "viser un objet parmi 2000 : %.0f µs par mouvement de souris" % us)
+	layer.free()
+	copy.free()
+
+
+# --- Couleurs des maisons ------------------------------------------------------------
+
+## Nombre de sommets d'un maillage dont la couleur est proche de `c`.
+func _colored_like(mesh: Mesh, c: Color, tol: float) -> int:
+	var n := 0
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		if arrays[Mesh.ARRAY_COLOR] == null:
+			continue
+		for col: Color in arrays[Mesh.ARRAY_COLOR] as PackedColorArray:
+			if absf(col.r - c.r) + absf(col.g - c.g) + absf(col.b - c.b) < tol:
+				n += 1
+	return n
+
+
+func _test_house_colors() -> void:
+	print("Couleurs des maisons : murs, bois et toit au choix")
+	var K := BastideSilhouette.Kind
+	var jp: BastideStyle = load(JP_PATH)
+	# Les couleurs voyagent en texte « rrggbb » dans les records : on compare à 8 bits.
+	var wall := Color.html((BastideTint.WALLS[6] as Color).to_html(false))
+	var wood := Color.html((BastideTint.WOODS[3] as Color).to_html(false))
+	var top := Color.html((BastideTint.ROOFS[1] as Color).to_html(false))
+	check(jp.tinted({}) == jp and jp.tinted({"wall": "pas une couleur"}) == jp, "aucune couleur valable : le style d'origine tel quel")
+	var t := jp.tinted({"wall": wall.to_html(false), "wood": wood, "roof": top})
+	check(t != jp and t == jp.tinted({"wall": wall, "wood": wood.to_html(false), "roof": top.to_html(false)}),
+		"une combinaison n'est calculée qu'une fois (texte ou couleur)")
+	check(t.source_path() == JP_PATH and t.tint_base() == jp and jp.tint_base() == null, "la variante se souvient de son style d'origine")
+	check(t.get_material() == jp.get_material() and t.get_roof_material() == jp.get_roof_material()
+		and t.get_wood_material() == jp.get_wood_material() and t.get_glass_material() == jp.get_glass_material()
+		and t.get_paper_material() == jp.get_paper_material() and t.get_foliage_material() == jp.get_foliage_material(),
+		"elle garde les matériaux du style : rien de plus pour la carte graphique")
+	var b0 := jp.get_building_style()
+	check(not b0.plaster_color.is_equal_approx(wall) and not b0.timber_color.is_equal_approx(wood), "le style d'origine n'est pas modifié")
+	var tb := t.get_building_style()
+	check(tb.plaster_color.is_equal_approx(wall) and tb.timber_color.is_equal_approx(wood)
+		and t.get_roof_style().roof_colors.size() == 1 and t.get_roof_style().roof_colors[0].is_equal_approx(top),
+		"murs, bois et toit prennent les couleurs choisies")
+	check(tb.floors == b0.floors and is_equal_approx(tb.floor_height, b0.floor_height)
+		and t.get_roof_style().roof_type == jp.get_roof_style().roof_type, "la forme de la maison ne change pas")
+	var only := jp.tinted({"roof": top})
+	check(only.get_building_style().plaster_color == b0.plaster_color and only.get_building_style().timber_color == b0.timber_color,
+		"toit seul : murs et bois d'origine")
+	# Les couleurs arrivent bien dans le maillage, sans changer sa géométrie.
+	var spec := BastideBuildingSpec.from_points(_rect(9, 6), 5)
+	var m0 := BastideBuilding.compute(spec, jp, false).mesh
+	var m1 := BastideBuilding.compute(spec, t, false).mesh
+	var same_shape := m0.get_surface_count() == m1.get_surface_count()
+	if same_shape:
+		for si in m0.get_surface_count():
+			same_shape = same_shape and m0.surface_get_material(si) == m1.surface_get_material(si) \
+				and m0.surface_get_array_len(si) == m1.surface_get_array_len(si)
+	check(same_shape, "maison recolorée : mêmes surfaces, mêmes matériaux, mêmes sommets")
+	var w0 := _colored_like(m0, wall, 0.2)
+	var w1 := _colored_like(m1, wall, 0.2)
+	var r0 := _colored_like(m0, top, 0.22)
+	var r1 := _colored_like(m1, top, 0.22)
+	check(w1 > w0 + 40 and r1 > r0 + 40, "murs et toit peints dans le maillage (murs %d → %d sommets, toit %d → %d)" % [w0, w1, r0, r1])
+	# La silhouette d'abord, les couleurs ensuite : un entrepôt (blanchi par sa
+	# silhouette) prend quand même la couleur choisie.
+	var kura := BastideSilhouette.style_for(t, K.KURA)
+	check(kura.get_building_style().plaster_color.is_equal_approx(wall) and kura.get_roof_style().roof_type == BastideRoofStyle.RoofType.GABLE,
+		"entrepôt recoloré : sa forme d'entrepôt, la couleur du joueur")
+	check(kura == BastideSilhouette.style_for(t, K.KURA) and kura.get_material() == BastideSilhouette.style_for(jp, K.KURA).get_material(),
+		"… en cache, avec les matériaux de l'entrepôt ordinaire")
+	check(kura.source_path() == JP_PATH and BastideSilhouette.style_for(t, K.HOUSE) == t, "… et la grande maison garde sa variante telle quelle")
+	check(BastideStyleCatalog.index_of(t) == BastideStyleCatalog.index_of(jp) and BastideStyleCatalog.index_of(t) >= 0,
+		"le sélecteur de styles reconnaît le style d'une maison recolorée")
+	# Terrier : la porte ronde suit le bois choisi.
+	var burrow: BastideStyle = load("res://addons/bastide/styles/presets/burrow_hill.tres")
+	var bt := burrow.tinted({"wood": wood})
+	check(bt.get_building_style().door_colors.size() == 1 and bt.get_building_style().form == BastideBuildingStyle.Form.BURROW,
+		"terrier : la porte ronde prend la couleur du bois")
+
+
+# --- Mes villes ------------------------------------------------------------------------
+
+func _wipe_dir(dir: String) -> void:
+	var d := DirAccess.open(dir)
+	if d == null:
+		return
+	for sub in d.get_directories():
+		_wipe_dir(dir.path_join(sub))
+	for f in d.get_files():
+		d.remove(f)
+	DirAccess.remove_absolute(dir)
+
+
+func _test_town_store() -> void:
+	print("Mes villes : enregistrer, rouvrir, renommer, copier, supprimer")
+	var S := BastideTownStore
+	check(S.clean_name("  Ma: ville/ <jolie>?.  ") == "Ma ville jolie", "nom nettoyé des caractères interdits dans un nom de fichier (%s)" % S.clean_name("  Ma: ville/ <jolie>?.  "))
+	check(S.clean_name("...") == "" and S.clean_name("CON") == "Ville CON" and S.clean_name("é".repeat(60)).length() == S.MAX_NAME,
+		"nom vide, réservé par Windows ou trop long : rattrapés")
+	var dir := "user://essai_villes_%d" % (Time.get_ticks_usec() % 1000000)
+	var store := S.new(dir)
+	check(store.list().is_empty() and store.last() == "" and store.load_town("Rien") == null, "dossier absent : aucune ville, rien à rouvrir")
+	var v1 := {"version": 2, "name": "Ma ville", "structures": [{"kind": "house", "points": [[0, 0, 0], [4, 0, 0], [4, 0, 4]], "seed": 3,
+		"colors": {"roof": "4d6180"}}], "decor": [["banc", 1.0, 0.0, 2.0, 0.5, 1.0, "", 0, 0]]}
+	check(store.save_town("Ma ville", v1) == OK and store.has("ma VILLE") and store.list().size() == 1,
+		"ville enregistrée, retrouvée sans tenir compte de la casse")
+	check(store.save_town("Ma: ville", v1) != OK and store.save_town("", v1) != OK and store.list().size() == 1, "nom invalide : refusé, rien d'écrit")
+	var back: Variant = store.load_town("Ma ville")
+	check(back is Dictionary and (back["structures"] as Array).size() == 1 and (back["decor"] as Array)[0][0] == "banc"
+		and back["structures"][0]["colors"]["roof"] == "4d6180", "rouverte à l'identique (structures, objets, couleurs)")
+	# Deuxième sauvegarde : la première reste en copie de secours.
+	var v2 := v1.duplicate(true)
+	(v2["structures"] as Array).append({"kind": "wall", "points": [[0, 0, 0], [9, 0, 0]], "seed": 1})
+	check(store.save_town("Ma ville", v2) == OK and FileAccess.file_exists(store.path_of("Ma ville") + ".bak")
+		and not FileAccess.file_exists(store.path_of("Ma ville") + ".tmp"), "nouvelle sauvegarde : l'ancienne reste en copie de secours")
+	check((store.load_town("Ma ville")["structures"] as Array).size() == 2, "… et c'est bien la nouvelle qu'on rouvre")
+	# Fichier abîmé (coupure de courant…) : on retombe sur la copie de secours.
+	var f := FileAccess.open(store.path_of("Ma ville"), FileAccess.WRITE)
+	f.store_string("{\"version\": 2, \"structures\": [{\"kind\"")
+	f.close()
+	var saved: Variant = store.load_town("Ma ville")
+	check(saved is Dictionary and (saved["structures"] as Array).size() == 1, "fichier abîmé : la copie de secours est rouverte")
+	check(store.save_town("Ma ville", v2) == OK and (store.load_town("Ma ville")["structures"] as Array).size() == 2, "… et la ville se réenregistre normalement")
+	check(store.unique_name("Ma ville") == "Ma ville 2" and store.unique_name("Autre") == "Autre" and store.unique_name("?") == "Ma ville 2",
+		"nom libre : « Ma ville 2 »")
+	store.set_last("Ma ville")
+	check(store.last() == "Ma ville", "dernière ville retenue")
+	check(store.rename("Ma ville", "Kyoto") == "Kyoto" and not store.has("Ma ville") and store.has("Kyoto") and store.last() == "Kyoto"
+		and FileAccess.file_exists(store.path_of("Kyoto") + ".bak"), "renommée : fichier, copie de secours et dernière ville suivent")
+	check(store.save_town("Nara", v1) == OK and store.rename("Kyoto", "nara") == "" and store.rename("Kyoto", "  ") == "" and store.has("Kyoto"),
+		"renommer vers un nom pris ou vide : refusé")
+	check(store.rename("Kyoto", "kyoto") == "kyoto" and store.list().size() == 2, "changer seulement la casse est permis")
+	var copy := store.duplicate_town("kyoto")
+	check(copy == "kyoto (copie)" and (store.load_town(copy)["structures"] as Array).size() == 2 and store.list().size() == 3,
+		"copie : « %s »" % copy)
+	check(store.duplicate_town("kyoto") == "kyoto (copie) 2", "deuxième copie : un autre nom")
+	var names := []
+	for t: Dictionary in store.list():
+		names.append(t["name"])
+	check(names.size() == 4 and names.has("Nara") and names.has("kyoto") and int(store.list()[0]["modified"]) >= int(store.list()[3]["modified"]),
+		"liste des villes, la plus récente d'abord (%s)" % ", ".join(names))
+	check(store.remove("kyoto") and not store.has("kyoto") and store.last() == "" and store.list().size() == 3
+		and DirAccess.get_files_at(dir.path_join(S.TRASH)).size() == 1, "supprimée : partie dans la corbeille, plus dans la liste")
+	check(not store.remove("kyoto") and store.load_town("kyoto") == null, "supprimer deux fois : sans effet")
+	check(S.ago(1000, 1030) == "à l'instant" and S.ago(1000, 1600) == "il y a 10 min" and S.ago(0, 3 * 3600) == "il y a 3 h"
+		and S.ago(0, 130000) == "hier" and S.ago(0, 4 * 86400) == "il y a 4 jours", "« il y a 10 min », « hier »… pour la liste")
+	_wipe_dir(dir)
+	check(not DirAccess.dir_exists_absolute(dir), "dossier d'essai nettoyé")
+
+
+func _test_neighbour_reach() -> void:
+	print("Voisinage : une retouche ne concerne que ce qui est à portée")
+	var S := BastideStructure
+	var rect := Rect2(0, 0, 10, 10)
+	# Formes contre rectangle.
+	var line := PackedVector2Array([Vector2(-5, 5), Vector2(15, 5)])
+	check(S.shape_touches_rect(line, false, false, rect), "un tracé qui traverse le rectangle sans y avoir de sommet le touche")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(-5, 5), Vector2(3, 5)]), false, false, rect), "un tracé qui finit dedans le touche")
+	check(not S.shape_touches_rect(PackedVector2Array([Vector2(-5, -5), Vector2(15, -5)]), false, false, rect), "un tracé qui passe à côté ne le touche pas")
+	check(not S.shape_touches_rect(PackedVector2Array([Vector2(-8, 4), Vector2(4, -8)]), false, false, rect),
+		"un tracé en biais devant le coin ne le touche pas (leurs contours se croisent pourtant)")
+	var around := PackedVector2Array([Vector2(-20, -20), Vector2(30, -20), Vector2(30, 30), Vector2(-20, 30)])
+	check(S.shape_touches_rect(around, true, true, rect), "une surface qui contient le rectangle le touche (maison au cœur d'une forêt)")
+	check(not S.shape_touches_rect(around, true, false, rect), "un mur d'enceinte ne touche pas ce qui est loin de lui à l'intérieur")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(-20, -20), Vector2(30, -20), Vector2(30, 30), Vector2(5, 5)]), true, false, rect),
+		"… sauf si son dernier tronçon (tracé fermé) y passe")
+	check(S.shape_touches_rect(PackedVector2Array([Vector2(4, 4)]), false, false, rect)
+		and not S.shape_touches_rect(PackedVector2Array([Vector2(40, 4)]), false, false, rect)
+		and not S.shape_touches_rect(PackedVector2Array(), false, false, rect), "un point seul : dedans ou dehors ; aucune forme : jamais")
+	# Ce que couvre une description.
+	var house := {"kind": "house", "footprint": PackedVector3Array([Vector3(2, 0, 1), Vector3(8, 0, 1), Vector3(8, 0.5, 6), Vector3(2, 0, 6)]),
+		"doors": [{"pos": Vector3(5, 0, 6), "out": Vector3(0, 0, 1), "width": 1.2}], "overhang": 0.6}
+	var cover := S.cover_of(house)
+	check(cover.size() == 1 and cover[0].is_equal_approx(Rect2(2, 1, 6, 5)) and S.box_of(house).is_equal_approx(Rect2(2, 1, 6, 5)),
+		"une maison couvre le rectangle de son contour")
+	var open := {"kind": "path", "points": PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 10), Vector3(40, 0, 10), Vector3(40, 0, 50)])}
+	cover = S.cover_of(open)
+	check(cover.size() == 4 and cover[2].is_equal_approx(Rect2(10, 10, 30, 0)), "un chemin couvre un rectangle par tronçon (%d)" % cover.size())
+	var hit := false
+	for r in cover:
+		hit = hit or r.grow(S.CONTEXT_REACH).has_point(Vector2(0, 50))
+	check(not hit, "… et pas le creux de son coude : ce qui s'y trouve, à plus de %d m, n'est pas réveillé" % int(S.CONTEXT_REACH))
+	var ring := {"kind": "wall", "closed": true, "points": PackedVector3Array([Vector3(0, 0, 0), Vector3(60, 0, 0), Vector3(60, 0, 60), Vector3(0, 0, 60)])}
+	cover = S.cover_of(ring)
+	check(cover.size() == 4 and cover[3].is_equal_approx(Rect2(0, 0, 0, 60)), "un mur fermé couvre aussi son tronçon de fermeture")
+	var long_pts := PackedVector3Array()
+	for i in 200:
+		long_pts.append(Vector3(i * 2.0, 0, sin(i * 0.3) * 4.0))
+	cover = S.cover_of({"kind": "wall", "points": long_pts})
+	var all := true
+	for q in long_pts:
+		var inside := false
+		for r in cover:
+			inside = inside or r.grow(0.001).has_point(Vector2(q.x, q.z))
+		all = all and inside
+	check(cover.size() <= S.COVER_MAX and all, "un très long mur : %d rectangles au plus (%d), tous ses points couverts" % [S.COVER_MAX, cover.size()])
+	check(S.cover_of({}).is_empty() and S.box_of({}) == Rect2() and S.cover_of({"kind": "plants", "points": PackedVector3Array([Vector3(3, 0, 4)])}).size() == 1,
+		"rien à montrer : rien de couvert ; un seul point : un rectangle")
+	# Empreinte d'une description.
+	var twin := {"kind": "house", "footprint": PackedVector3Array([Vector3(2, 0, 1), Vector3(8, 0, 1), Vector3(8, 0.5, 6), Vector3(2, 0, 6)]),
+		"doors": [{"pos": Vector3(5, 0, 6), "out": Vector3(0, 0, 1), "width": 1.2}], "overhang": 0.6}
+	check(S.description_key(house) == S.description_key(twin) and S.description_key(house) != 0, "même description : même empreinte")
+	var moved := twin.duplicate(true)
+	var corners: PackedVector3Array = moved["footprint"]
+	corners[2] = Vector3(8.001, 0.5, 6)
+	moved["footprint"] = corners
+	var door := twin.duplicate(true)
+	door["doors"][0]["pos"] = Vector3(5.2, 0, 6)
+	check(S.description_key(moved) != S.description_key(house) and S.description_key(door) != S.description_key(house)
+		and S.description_key(house) == S.description_key(twin), "un coin déplacé d'un millimètre, une porte déplacée : autre empreinte")
+	check(S.description_key({}) == 0, "rien à montrer : empreinte nulle")
+
+
+func _test_context_copy() -> void:
+	print("Voisinage : une copie indépendante pour les calculs en arrière-plan")
+	var long_path := PackedVector3Array()
+	for i in 40:
+		long_path.append(Vector3(i * 0.8, 0, sin(i * 0.3) * 2.0))
+	var entries := [
+		{"kind": "house", "footprint": PackedVector3Array([Vector3(4, 0, 4), Vector3(10, 0, 4), Vector3(10, 0, 9), Vector3(4, 0, 9)]),
+			"doors": [{"pos": Vector3(7, 0, 4), "out": Vector3(0, 0, -1), "width": 1.2}], "overhang": 0.6},
+		{"kind": "path", "points": long_path, "width": 1.5},
+		{"kind": "wall", "points": PackedVector3Array([Vector3(-4, 0, -6), Vector3(12, 0, -6), Vector3(20, 0, -3)]), "closed": false, "thickness": 0.6},
+		{"kind": "fence", "points": PackedVector3Array([Vector3(14, 0, 6), Vector3(22, 0, 6)]), "closed": false, "thickness": 0.5},
+	]
+	var ctx := BastideGardenContext.from_entries(entries)
+	var copy := ctx.copy()
+	check(copy != ctx and copy.houses.size() == 1 and copy.paths.size() == 1 and copy.walls.size() == 1 and copy.fences.size() == 1
+			and (copy.paths[0]["points"] as PackedVector3Array) == (ctx.paths[0]["points"] as PackedVector3Array)
+			and copy.paths[0]["rect"] == ctx.paths[0]["rect"] and copy.doors().size() == 1, "la copie montre le même voisinage")
+	# Les requêtes gardent une grille dans les entrées qu'elles lisent : celles de
+	# la copie ne sont pas celles de l'original.
+	var a := BastideWildScatter.edges(ctx, 5, 1.0)
+	check((ctx.paths[0] as Dictionary).has("_seg_grid") and not (copy.paths[0] as Dictionary).has("_seg_grid"),
+		"une recherche sur l'original n'écrit pas dans la copie")
+	var b := BastideWildScatter.edges(copy, 5, 1.0)
+	check(a.size() > 20 and a == b, "la lisière calculée sur la copie est la même (%d plantes)" % a.size())
+	var again := ctx.copy()
+	check(not (again.paths[0] as Dictionary).has("_seg_grid"), "une copie repart sans les grilles de recherche de l'original")
+	(copy.houses[0]["doors"] as Array).clear()
+	check(ctx.doors().size() == 1, "vider les portes de la copie ne touche pas l'original")
+

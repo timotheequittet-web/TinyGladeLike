@@ -75,6 +75,7 @@ var _live := {}  # id -> true : structures en cours de geste (voir end_live)
 
 
 func _ready() -> void:
+	BastideWarmup.prepare()
 	if city_lod and get_node_or_null(^"Quartiers") == null:
 		var lod := BastideCityLod.new()
 		lod.name = "Quartiers"
@@ -703,7 +704,12 @@ func style_of(rec: Dictionary) -> BastideStyle:
 		return null
 	if not _style_cache.has(path):
 		_style_cache[path] = load(path)
-	return _style_cache[path] as BastideStyle
+	var st := _style_cache[path] as BastideStyle
+	# Couleurs choisies par le joueur pour cette structure (murs, bois, toit).
+	var colors: Variant = rec.get("colors")
+	if st and colors is Dictionary and not (colors as Dictionary).is_empty():
+		return st.tinted(colors)
+	return st
 
 
 # --- Sauvegarde ------------------------------------------------------------------
@@ -718,7 +724,9 @@ func to_data() -> Array:
 		var pts := []
 		for p: Vector3 in r["points"]:
 			pts.append([snappedf(p.x, 0.001), snappedf(p.y, 0.001), snappedf(p.z, 0.001)])
-		var d := r.duplicate()
+		# Copie complète : la sauvegarde peut s'écrire sur un fil de calcul pendant
+		# que le joueur continue de construire.
+		var d := r.duplicate(true)
 		d["points"] = pts
 		d["id"] = id
 		out.append(d)

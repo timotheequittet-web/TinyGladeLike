@@ -118,6 +118,10 @@ func clear_footprint() -> void:
 	queue_rebuild()
 
 
+func get_points() -> PackedVector3Array:
+	return _points_override if _use_override else BastideBuildingSpec.points_from_curve(curve)
+
+
 func _make_job() -> Callable:
 	var spec := build_spec()
 	var kind := BastideSilhouette.resolve(silhouette, spec.footprint, spec.seed)
@@ -199,8 +203,11 @@ func describe() -> Dictionary:
 	for d: Dictionary in last_anchors.get("doors", []):
 		doors.append({"pos": xf * (d["pos"] as Vector3), "out": (xf.basis * (d["out"] as Vector3)).normalized(),
 			"width": d["width"]})
+	# « lift » : sa hauteur de pose sur le relief. Un engawa collé à la maison se
+	# pose à la même (BastideTerrace._terrain_min_lift) : si elle change, il doit
+	# le savoir, comme de tout ce qu'une voisine lit d'elle.
 	return {"kind": "house", "footprint": _to_world(fp), "doors": doors,
-		"overhang": last_anchors.get("overhang", 0.6)}
+		"overhang": last_anchors.get("overhang", 0.6), "lift": last_stats.get("terrain_lift", 0.0)}
 
 
 func wants_far_mesh() -> bool:
@@ -208,7 +215,7 @@ func wants_far_mesh() -> bool:
 
 
 func build_spec() -> BastideBuildingSpec:
-	var pts := _points_override if _use_override else BastideBuildingSpec.points_from_curve(curve)
+	var pts := get_points()
 	var roof_type := -1
 	match roof:
 		RoofChoice.HIP:

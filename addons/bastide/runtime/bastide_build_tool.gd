@@ -20,6 +20,9 @@ extends Node3D
 ##   source chaude (onsen) ou mare sauvage.
 ## - Variantes du mode MUR (touche V) : muret à petit toit, muret de pierres sèches,
 ##   clôture de bambou.
+## - Mode DÉCOR (touche O) : les objets du catalogue (lanternes, bancs, pots, arbres,
+##   fleurs…) se posent un par un ou se peignent en glissant ; c'est BastideDecorTool
+##   qui reçoit alors la souris et le clavier, avec le même historique d'annulation.
 ## - Clic sur une structure : la sélectionne. Des poignées apparaissent : on tire
 ##   un angle, un côté de maison ou un point de mur pour retoucher ; clic droit sur
 ##   une poignée de mur : retire ce point.
@@ -37,7 +40,7 @@ extends Node3D
 ## Le nœud ne contient aucune règle de génération : il fabrique des records et les
 ## confie au BastideBuildSite, qui fait le reste.
 
-enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL, PLATEAU }
+enum Mode { WALL, HOUSE, PATH, TORII, PLANTS, TERRACE, FOREST, POND, FARM, HILL, PLATEAU, DECOR }
 ## Variantes du mode MUR.
 enum WallVariant { ROOFED, DRY_STONE, BAMBOO, WOOD }
 
@@ -63,6 +66,12 @@ signal history_changed(can_undo: bool, can_redo: bool)
 			return
 		cancel_draft()
 		mode = value
+		if mode == Mode.DECOR:
+			# Les objets ont leur propre sélection : celle des structures se range.
+			select(-1)
+			_set_hover(-1)
+			if _cursor:
+				_cursor.visible = false
 		mode_changed.emit(mode)
 		_emit_hint()
 @export var style: BastideStyle
@@ -199,6 +208,10 @@ var _move_start := Vector3.ZERO
 var _move_applied := Vector3.ZERO
 var _move_blocked := false
 var _move_snapped := false
+
+## L'outil des objets de décor (BastideDecorTool) : il s'inscrit ici tout seul et
+## reçoit la souris et le clavier tant que le mode DECOR est actif.
+var decor: Node
 
 
 func _ready() -> void:
@@ -437,6 +450,36 @@ func set_style(new_style: BastideStyle) -> void:
 			edited.emit()
 
 
+## Recolore la structure sélectionnée : `part` vaut "wall" (murs), "wood" (bois) ou
+## "roof" (toit). Les couleurs voyagent avec elle (copier-coller, sauvegarde).
+func set_color(part: String, color: Color) -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	var before: Dictionary = site.get_record(selected)
+	var colors: Dictionary = (before.get("colors", {}) as Dictionary).duplicate()
+	var html := color.to_html(false)
+	if String(colors.get(part, "")) == html:
+		return
+	colors[part] = html
+	var after := before.duplicate(true)
+	after["colors"] = colors
+	_commit("Couleur", [[selected, before, after]], true)
+	edited.emit()
+
+
+## Rend à la structure sélectionnée les couleurs de son style.
+func reset_colors() -> void:
+	if selected < 0 or not site.has(selected):
+		return
+	var before: Dictionary = site.get_record(selected)
+	if (before.get("colors", {}) as Dictionary).is_empty():
+		return
+	var after := before.duplicate(true)
+	after.erase("colors")
+	_commit("Couleurs d'origine", [[selected, before, after]], true)
+	edited.emit()
+
+
 ## Applique un style à tout le chantier d'un coup (une seule annulation).
 func set_style_everywhere(new_style: BastideStyle) -> void:
 	style = new_style
@@ -458,8 +501,10 @@ func clear_all() -> void:
 	var changes := []
 	for id in site.ids():
 		changes.append([id, site.get_record(id), null])
-	if not changes.is_empty():
-		_commit("Tout retirer", changes, true)
+	# Les objets de décor partent (et reviennent) avec le reste, dans la même action.
+	var extra: Array = decor.clear_actions() if decor else []
+	if not changes.is_empty() or not extra.is_empty():
+		_commit("Tout retirer", changes, true, extra)
 		removed.emit("all")
 
 
@@ -522,6 +567,10 @@ func _input(event: InputEvent) -> void:
 			if mb.shift_pressed:
 				dir = 1 if mb.button_index == MOUSE_BUTTON_WHEEL_LEFT else -1
 	if dir == 0:
+		return
+	if mode == Mode.DECOR:
+		if decor and decor.on_wheel(dir, mb.shift_pressed):
+			get_viewport().set_input_as_handled()
 		return
 	var busy := _state == _State.PRESSING or _state == _State.DRAWING
 	if busy and _rotatable_placement():
@@ -826,6 +875,13 @@ func _steps_text(steps: int) -> String:
 func _unhandled_input(event: InputEvent) -> void:
 	if site == null or camera == null:
 		return
+	if mode == Mode.DECOR and decor:
+		if decor.on_input(event):
+			get_viewport().set_input_as_handled()
+			return
+		# Le reste du clavier (annuler, changer d'outil) suit le chemin habituel.
+		if not (event is InputEventKey):
+			return
 	if event is InputEventMouseMotion:
 		_on_motion((event as InputEventMouseMotion).position)
 	elif event is InputEventMouseButton:
@@ -898,6 +954,8 @@ func _on_key(k: InputEventKey) -> void:
 					mode = Mode.HILL
 				elif k.keycode == KEY_L:
 					mode = Mode.PLATEAU
+				elif k.keycode == KEY_O:
+					mode = Mode.DECOR
 				elif k.keycode == KEY_R:
 					reroll_selected()
 				elif k.keycode == KEY_G:
@@ -1807,17 +1865,39 @@ func _draw_ink(pts: PackedVector3Array, closed: bool) -> void:
 
 ## changes : [[id, avant (ou null), après (ou null)], …]. execute = false quand le
 ## changement est déjà visible (tracé adopté, poignée relâchée).
-func _commit(label: String, changes: Array, execute: bool) -> void:
+## extra : [[faire, défaire], …], des appels libres rangés dans la même action
+## (objets de décor). merge : deux actions de même nom faites coup sur coup n'en
+## font qu'une (crans de molette).
+func _commit(label: String, changes: Array, execute: bool, extra: Array = [], merge := false) -> void:
 	_flush_rotation()
-	_undo.create_action(label)
+	_undo.create_action(label, UndoRedo.MERGE_ENDS if merge else UndoRedo.MERGE_DISABLE)
 	for c: Array in changes:
 		_undo.add_do_method(site.apply_record.bind(c[0], c[2], true))
 	for c: Array in changes:
 		_undo.add_undo_method(site.apply_record.bind(c[0], c[1], true))
+	for e: Array in extra:
+		_undo.add_do_method(e[0])
+		_undo.add_undo_method(e[1])
 	_undo.add_do_method(_after_history)
 	_undo.add_undo_method(_after_history)
 	_undo.commit_action(execute)
 	_after_history()
+
+
+## Range dans l'historique commun une action qui ne touche pas aux structures
+## (objets de décor) : `do` la fait, `undo` la défait.
+func commit_custom(label: String, do: Callable, undo: Callable, execute := true, merge := false) -> void:
+	_commit(label, [], execute, [[do, undo]], merge)
+
+
+## Point du sol sous un point de l'écran (repère du chantier, à plat), ou null.
+func ground_under(screen: Vector2) -> Variant:
+	return _ground(screen)
+
+
+## Le même point remonté sur le relief (monde).
+func lifted(local: Vector3) -> Vector3:
+	return _lift(local)
 
 
 func _after_history() -> void:
@@ -1834,6 +1914,8 @@ func _emit_hint() -> void:
 
 
 func current_hint() -> String:
+	if mode == Mode.DECOR and decor:
+		return decor.hint()
 	match _state:
 		_State.DRAWING:
 			if mode == Mode.PATH:

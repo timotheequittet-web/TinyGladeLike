@@ -92,6 +92,20 @@ func glide_to(point: Vector3, dist: float, yaw_deg: float, glide := -1.0) -> voi
 		tw.tween_property(self, "smoothing", normal, 3.0).set_trans(Tween.TRANS_SINE)
 
 
+## Vrai quand le joueur écrit dans un champ de texte (nom de sa ville…) : les
+## touches ZQSD, lues en continu, ne doivent alors rien déplacer.
+func _typing() -> bool:
+	var f := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	return f is LineEdit or f is TextEdit
+
+
+## Le point de vue en vol, à garder dans une sauvegarde : [x, z, distance, angle en
+## degrés]. glide_to() y ramène.
+func get_view() -> Array:
+	return [snappedf(_goal_target.x, 0.01), snappedf(_goal_target.z, 0.01), snappedf(_goal_distance, 0.01),
+		snappedf(rad_to_deg(_goal_yaw), 0.1)]
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kk := event as InputEventKey
@@ -169,11 +183,13 @@ func _process(delta: float) -> void:
 		return
 	# Clavier : touches physiques (ZQSD en AZERTY = WASD en QWERTY).
 	var move := Vector2.ZERO
-	if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move.y -= 1
-	if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1
-	if Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move.x -= 1
-	if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1
-	if not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META):
+	var typing := _typing()
+	if not typing:
+		if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move.y -= 1
+		if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1
+		if Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT): move.x -= 1
+		if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): move.x += 1
+	if not typing and not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META):
 		if move != Vector2.ZERO:
 			_pan(move.normalized() * pan_speed * _goal_distance * delta)
 		if Input.is_physical_key_pressed(KEY_Q): _goal_yaw += 1.4 * delta
@@ -302,7 +318,7 @@ func _walk_input(event: InputEvent) -> void:
 
 func _walk(delta: float) -> void:
 	var move := Vector2.ZERO
-	if not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META):
+	if not _typing() and not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_META):
 		if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP): move.y -= 1
 		if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN): move.y += 1
 		if Input.is_physical_key_pressed(KEY_A): move.x -= 1

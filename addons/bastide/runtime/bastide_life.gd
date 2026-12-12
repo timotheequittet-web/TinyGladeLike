@@ -14,6 +14,17 @@ extends Node3D
 @export var camera: Camera3D
 ## Habillage des maisons : ses lanternes de papier s'allument aussi (facultatif).
 @export var dressing: BastideDressing
+## Calque des objets de décor : les lanternes posées à la main éclairent elles aussi.
+@export var decor: BastideDecorLayer:
+	set(value):
+		if decor == value:
+			return
+		if decor and decor.lights_changed.is_connected(_dirty):
+			decor.lights_changed.disconnect(_dirty)
+		decor = value
+		if decor:
+			decor.lights_changed.connect(_dirty)
+		_dirty()
 ## Sens et force du vent (m/s) pour la fumée.
 @export var wind := Vector3(0.7, 0.0, 0.3)
 @export_group("Fumée")
@@ -137,6 +148,9 @@ func _scan() -> void:
 		for p: Vector3 in site.garden.last_anchors["lights"]:
 			light_pts.append(gx * p)
 	var hang_pts := dressing.light_points() if dressing and lanterns_enabled else PackedVector3Array()
+	if decor and lanterns_enabled:
+		light_pts.append_array(Array(decor.light_points(false)))
+		hang_pts.append_array(decor.light_points(true))
 	var sig := "%s|%s|%s" % [smoke_pts, light_pts, hang_pts]
 	if sig == _signature:
 		return

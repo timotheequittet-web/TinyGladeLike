@@ -10,6 +10,9 @@ extends SceneTree
 ## Variables d'environnement : WITH_UI (garder l'interface), COULEURS (repeindre les
 ## maisons, vues c_*), SELECT (sélectionner la grande maison : panneau des couleurs),
 ## DECOR_UI=<objet> (ouvrir le mode Décor avec cet objet en main).
+## Avec « tout » à la place de l'heure : jour, nuit, catalogue ouvert et maisons
+## repeintes en un seul lancement (le hameau n'est construit qu'une fois).
+## UI_ONLY : seulement les deux vues avec l'interface.
 
 var out_dir := "/tmp/decor"
 var only := ""
@@ -28,7 +31,8 @@ func _init() -> void:
 
 ## Le hameau décoré, dans la scène du jeu.
 func _hameau(args: PackedStringArray) -> void:
-	var hour := float(args[2]) if args.size() > 2 else 17.4
+	var all := args.size() > 2 and args[2] == "tout"
+	var hour := float(args[2]) if args.size() > 2 and not all else 17.4
 	var wanted := args.slice(3)
 	var scene: Node = (load("res://demos/04_runtime/runtime_demo.tscn") as PackedScene).instantiate()
 	root.add_child(scene)
@@ -48,49 +52,44 @@ func _hameau(args: PackedStringArray) -> void:
 		(cam.attributes as CameraAttributesPractical).dof_blur_far_enabled = false
 		(cam.attributes as CameraAttributesPractical).dof_blur_near_enabled = false
 	var t0 := Time.get_ticks_msec()
+	# Pendant que le hameau sort de terre, la 3D est rendue en tout petit : sans
+	# carte graphique, chaque image coûte sinon plus d'une seconde.
+	root.scaling_3d_scale = 0.25
 	while not bool(scene.get("decor_ready")) and Time.get_ticks_msec() - t0 < 300000:
 		await process_frame
 	var layer: BastideDecorLayer = scene.get("decor_layer")
 	print("hameau décoré en ", (Time.get_ticks_msec() - t0) / 1000.0, " s  ·  ", layer.stats())
 	for i in 40:
 		await process_frame
+	root.scaling_3d_scale = 1.0
 	var tool: BastideBuildTool = scene.get_node("Outil")
+	var ui := scene.get_node("Interface") as CanvasLayer
+	if all and DisplayServer.get_name() != "headless":
+		ui.visible = false
+		if not OS.has_environment("UI_ONLY"):
+			await _views(scene, 17.4, ["d_ensemble", "d_kura", "d_marche"])
+			await _views(scene, 21.5, ["d_ensemble", "d_marche", "d_chemin", "d_engawa", "d_etang"])
+		# Le catalogue ouvert, un étal en main.
+		ui.visible = true
+		tool.mode = BastideBuildTool.Mode.DECOR
+		(scene.get("decor_tool") as BastideDecorTool).set_brush("etal")
+		await _views(scene, 17.4, ["d_marche"], "_catalogue")
+		tool.mode = BastideBuildTool.Mode.HOUSE
+		# Les maisons repeintes : d'abord sans interface, puis la grande maison
+		# sélectionnée avec son panneau de couleurs.
+		ui.visible = false
+		await _repaint(site)
+		if not OS.has_environment("UI_ONLY"):
+			await _views(scene, 15.0, ["c_maisons", "c_kura"])
+		ui.visible = true
+		_select_house(site, tool)
+		await _views(scene, 15.0, ["c_grande"], "_panneau")
+		quit()
+		return
 	if OS.has_environment("COULEURS"):
-		# Quatre maisons, quatre humeurs : brique et bois noir, ocre et terre cuite,
-		# bleu pâle et bois gris, rose et bois rouge.
-		var T := BastideTint
-		var combos := [
-			{"wall": T.WALLS[6], "wood": T.WOODS[4], "roof": T.ROOFS[5]},
-			{"wall": T.WALLS[1], "roof": T.ROOFS[2]},
-			{"wall": T.WALLS[5], "wood": T.WOODS[5], "roof": T.ROOFS[1]},
-			{"wall": T.WALLS[3], "wood": T.WOODS[3], "roof": T.ROOFS[4]},
-		]
-		var k := 0
-		for id: int in site.ids():
-			var rec: Dictionary = site.get_record(id)
-			if rec["kind"] != "house":
-				continue
-			var colors := {}
-			var combo: Dictionary = combos[k % combos.size()]
-			for part: String in combo:
-				colors[part] = (combo[part] as Color).to_html(false)
-			rec["colors"] = colors
-			site.apply_record(id, rec, false)
-			k += 1
-		var tc := Time.get_ticks_msec()
-		var busy := true
-		while busy and Time.get_ticks_msec() - tc < 120000:
-			await process_frame
-			busy = false
-			for id: int in site.ids():
-				if site.node_of(id) and site.node_of(id).is_building():
-					busy = true
-		print(k, " maisons repeintes en ", (Time.get_ticks_msec() - tc) / 1000.0, " s")
+		await _repaint(site)
 	if OS.has_environment("SELECT"):
-		for id: int in site.ids():
-			if site.get_record(id)["kind"] == "house":
-				tool.select(id)
-				break
+		_select_house(site, tool)
 	if OS.has_environment("DECOR_UI"):
 		tool.mode = BastideBuildTool.Mode.DECOR
 		(scene.get("decor_tool") as BastideDecorTool).set_brush(OS.get_environment("DECOR_UI"))
@@ -105,24 +104,47 @@ func _hameau(args: PackedStringArray) -> void:
 				print("  porté : ", it["kind"], " sur ", it["on"], " à ", snappedf((it["pos"] as Vector3).y, 0.01), " m")
 		quit()
 		return
-	var field := BastideTerrain.find(site).field
-	# [œil (x, hauteur au-dessus du sol visé, z), cible (x, hauteur, z), champ, nom]
-	var views := [
-		[Vector3(2, 26, 52), Vector3(3, 0, 12), 50.0, "d_ensemble"],
-		[Vector3(1.5, 5.5, 34.5), Vector3(11, 1.0, 22), 52.0, "d_marche"],
-		[Vector3(-0.2, 3.2, 38.5), Vector3(-0.4, 1.6, 20), 48.0, "d_chemin"],
-		[Vector3(-5, 4.5, 10.5), Vector3(-7.0, 1.6, 0.5), 52.0, "d_engawa"],
-		[Vector3(-19.5, 5.5, 27.5), Vector3(-32, 0.3, 19), 52.0, "d_etang"],
-		[Vector3(20.5, 2.6, 4.5), Vector3(25.5, 1.3, -6), 50.0, "d_kura"],
-		[Vector3(3, 70, 14), Vector3(3, 0, 8), 55.0, "d_dessus"],
-		[Vector3(6, 17, 30), Vector3(7, 2.5, -6), 50.0, "c_maisons"],
-		[Vector3(-4, 8, 17), Vector3(-9, 3.2, -4), 50.0, "c_grande"],
-		[Vector3(30, 5, 6), Vector3(29, 2.5, -7), 50.0, "c_kura"],
-	]
-	for v: Array in views:
+	var names: Array = []
+	for v: Array in VIEWS:
 		if not wanted.is_empty() and not wanted.has(String(v[3])):
 			continue
 		if wanted.is_empty() and String(v[3]).begins_with("c_") != OS.has_environment("COULEURS"):
+			continue
+		names.append(String(v[3]))
+	await _views(scene, hour, names)
+	quit()
+
+
+# [œil (x, hauteur au-dessus du sol visé, z), cible (x, hauteur, z), champ, nom]
+const VIEWS := [
+	[Vector3(2, 26, 52), Vector3(3, 0, 12), 50.0, "d_ensemble"],
+	[Vector3(1.5, 5.5, 34.5), Vector3(11, 1.0, 22), 52.0, "d_marche"],
+	[Vector3(-0.2, 3.2, 38.5), Vector3(-0.4, 1.6, 20), 48.0, "d_chemin"],
+	[Vector3(-5, 4.5, 10.5), Vector3(-7.0, 1.6, 0.5), 52.0, "d_engawa"],
+	[Vector3(-19.5, 5.5, 27.5), Vector3(-32, 0.3, 19), 52.0, "d_etang"],
+	[Vector3(20.5, 2.6, 4.5), Vector3(25.5, 1.3, -6), 50.0, "d_kura"],
+	[Vector3(3, 70, 14), Vector3(3, 0, 8), 55.0, "d_dessus"],
+	[Vector3(6, 17, 30), Vector3(7, 2.5, -6), 50.0, "c_maisons"],
+	[Vector3(-4, 8, 17), Vector3(-9, 3.2, -4), 50.0, "c_grande"],
+	[Vector3(30, 5, 6), Vector3(29, 2.5, -7), 50.0, "c_kura"],
+]
+
+
+## Rend les vues nommées à l'heure donnée (le hameau suit : lanternes, fenêtres…).
+func _views(scene: Node, hour: float, names: Array, suffix := "") -> void:
+	var cam: Camera3D = scene.get_node("Camera")
+	var site: BastideBuildSite = scene.get_node("Chantier")
+	var day := scene.get_node("JourNuit") as BastideDayNight
+	var field := BastideTerrain.find(site).field
+	if not is_equal_approx(day.hour, hour):
+		day.hour = hour
+		# Le temps que les lumières s'allument ou s'éteignent (en petit : plus vite).
+		root.scaling_3d_scale = 0.25
+		for i in 60:
+			await process_frame
+		root.scaling_3d_scale = 1.0
+	for v: Array in VIEWS:
+		if not names.has(String(v[3])):
 			continue
 		var target: Vector3 = v[1]
 		var g := field.height(target.x, target.z)
@@ -132,9 +154,49 @@ func _hameau(args: PackedStringArray) -> void:
 				Vector3.UP if String(v[3]) != "d_dessus" else Vector3(0, 0, -1))
 		for i in 24:
 			await process_frame
-		root.get_viewport().get_texture().get_image().save_png(out_dir.path_join("%s_%s.png" % [v[3], ("%.1f" % hour).replace(".", "h")]))
-		print("capture ", v[3])
-	quit()
+		root.get_viewport().get_texture().get_image().save_png(
+				out_dir.path_join("%s%s_%s.png" % [v[3], suffix, ("%.1f" % hour).replace(".", "h")]))
+		print("capture ", v[3], suffix, " à ", hour, " h")
+
+
+## Quatre maisons, quatre humeurs : brique et bois noir, ocre et terre cuite,
+## bleu pâle et bois gris, rose et bois rouge.
+func _repaint(site: BastideBuildSite) -> void:
+	var T := BastideTint
+	var combos := [
+		{"wall": T.WALLS[6], "wood": T.WOODS[4], "roof": T.ROOFS[5]},
+		{"wall": T.WALLS[1], "roof": T.ROOFS[2]},
+		{"wall": T.WALLS[5], "wood": T.WOODS[5], "roof": T.ROOFS[1]},
+		{"wall": T.WALLS[3], "wood": T.WOODS[3], "roof": T.ROOFS[4]},
+	]
+	var k := 0
+	for id: int in site.ids():
+		var rec: Dictionary = site.get_record(id)
+		if rec["kind"] != "house":
+			continue
+		var colors := {}
+		var combo: Dictionary = combos[k % combos.size()]
+		for part: String in combo:
+			colors[part] = (combo[part] as Color).to_html(false)
+		rec["colors"] = colors
+		site.apply_record(id, rec, false)
+		k += 1
+	var tc := Time.get_ticks_msec()
+	var busy := true
+	while busy and Time.get_ticks_msec() - tc < 120000:
+		await process_frame
+		busy = false
+		for id: int in site.ids():
+			if site.node_of(id) and site.node_of(id).is_building():
+				busy = true
+	print(k, " maisons repeintes en ", (Time.get_ticks_msec() - tc) / 1000.0, " s")
+
+
+func _select_house(site: BastideBuildSite, tool: BastideBuildTool) -> void:
+	for id: int in site.ids():
+		if site.get_record(id)["kind"] == "house":
+			tool.select(id)
+			break
 
 
 func _run() -> void:

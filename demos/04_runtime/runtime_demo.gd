@@ -52,6 +52,7 @@ var _decor_grid: GridContainer
 var _decor_tabs := {}
 var _decor_items := {}
 var _decor_cat := "lumieres"
+var _decor_brush_seen := ""
 var _decor_hand: Button
 var _decor_eraser: Button
 var _decor_opts: HBoxContainer
@@ -999,6 +1000,13 @@ func _refresh_decor() -> void:
 	_decor_hand.set_pressed_no_signal(decor_tool.tool == BastideDecorTool.Tool.HAND)
 	_decor_eraser.set_pressed_no_signal(decor_tool.tool == BastideDecorTool.Tool.ERASER)
 	var brush := decor_tool.tool == BastideDecorTool.Tool.BRUSH
+	# L'objet en main vient d'un autre onglet (pipette, raccourci) : on l'ouvre.
+	if brush and decor_tool.kind != _decor_brush_seen:
+		_decor_brush_seen = decor_tool.kind
+		var cat := String(BastideDecorCatalog.entry(decor_tool.kind).get("cat", _decor_cat))
+		if cat != _decor_cat and _decor_tabs.has(cat):
+			_show_decor_cat(cat)
+			return
 	for k: String in _decor_items:
 		(_decor_items[k] as Button).set_pressed_no_signal(brush and k == decor_tool.kind)
 	# Réglages : seulement quand il y a quelque chose à régler.
@@ -1030,6 +1038,9 @@ func _place_hint() -> void:
 	var margin := 140.0
 	if tool.mode == BastideBuildTool.Mode.DECOR and not camera.walking:
 		margin = 84.0 + _decor_panel.get_combined_minimum_size().y + 14.0
+	elif tool.selected >= 0 and site.has(tool.selected):
+		# Une maison sélectionnée a deux rangées (réglages, couleurs) : l'aide monte.
+		margin = maxf(margin, 84.0 + _sel_panel.get_combined_minimum_size().y + 10.0)
 	if is_equal_approx(margin, _hint_margin):
 		return
 	_hint_margin = margin
@@ -1509,6 +1520,7 @@ func _refresh_selection() -> void:
 	else:
 		_color_key = ""
 		_refresh_style_buttons()
+	_place_hint.call_deferred()
 
 
 ## Pastilles de couleurs de la maison sélectionnée (refaites seulement si elles changent).

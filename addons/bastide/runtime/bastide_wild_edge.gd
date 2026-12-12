@@ -23,10 +23,10 @@ var _mmis := {}          # sorte → MultiMeshInstance3D (lisière des chemins e
 var _mmis_meadow := {}   # sorte → MultiMeshInstance3D (touffes de prairie, refaites souvent)
 var _edges: Array = []
 var _meadow: Array = []
-## Tampons déjà posés sur le relief (sorte → PackedFloat32Array) : la lisière des
-## chemins et des murs ne change pas quand la caméra bouge, seule la prairie est
-## refaite (une grande ville a des milliers de plantes de lisière).
-var _edge_bufs_ok := false
+## La lisière des chemins et des murs se calcule en arrière-plan (voir _start_edges) :
+## tâche en cours (-1 : aucune) et ce qu'elle rend, [plantes, tampons par sorte].
+var _edge_task := -1
+var _edge_out: Array = []
 ## Mesures (µs cumulées) pour les outils de profilage.
 static var PROF := {}
 var _edges_dirty := true
@@ -110,12 +110,11 @@ func _process(delta: float) -> void:
 		_meadow_center = Vector2(INF, INF)
 	var rebuild := false
 	_edges_timer -= delta
-	if _edges_dirty and _edges_timer <= 0.0:
+	if _edge_task >= 0 and WorkerThreadPool.is_task_completed(_edge_task):
+		_take_edges()
+	if _edges_dirty and _edges_timer <= 0.0 and _edge_task < 0:
 		_edges_dirty = false
-		var ctx := site.context()
-		_edges = BastideWildScatter.edges(ctx, scatter_seed, _density())
-		_edge_bufs_ok = false
-		rebuild = true
+		_start_edges()
 	var f := _focus()
 	var c := Vector2(f.x, f.z)
 	if c.distance_to(_meadow_center) > 5.0:
@@ -144,18 +143,55 @@ func _focus() -> Vector3:
 	return camera.global_position if camera else global_position
 
 
-## Remplit les MultiMesh d'un coup (tampon brut : 12 flottants de repère + 4 de couleur).
-func _fill() -> void:
-	# Toujours le relief du moment : un palier ajouté ou effacé le remplace.
+## Lance le calcul de la lisière en arrière-plan. Dans une grande ville elle compte
+## des milliers de plantes, chacune comparée à tout le voisinage : 0,2 s de calcul
+## pour 170 structures, qui figeaient l'image une demi-seconde après chaque
+## retouche. Le résultat est le même, il arrive quelques images plus tard.
+func _start_edges() -> void:
+	# Tout ce que lit la tâche est pris ici, sur le fil principal. Le relief est
+	# remplacé à chaque changement, jamais retouché ; le voisinage du chantier, lui,
+	# garde des grilles de recherche dans ses entrées : la tâche en reçoit une copie
+	# à elle (deux fils ne doivent pas écrire dans les mêmes).
+	var ctx := site.context().copy()
 	var field := BastideTerrain.field_for(self)
-	var ctx := site.context()
-	var t0 := Time.get_ticks_usec()
-	if not _edge_bufs_ok:
-		_upload(_mmis, _ground(_edges, field, ctx))
-		_edge_bufs_ok = true
-		PROF["edges_ground"] = int(PROF.get("edges_ground", 0)) + Time.get_ticks_usec() - t0
+	var xf := site.global_transform
+	var seed := scatter_seed
+	var density := _density()
+	var kinds: Array = _mmis.keys()
+	var out: Array = []
+	_edge_out = out
+	_edge_task = WorkerThreadPool.add_task(func() -> void:
+		var edges := BastideWildScatter.edges(ctx, seed, density)
+		var bufs := ground_buffers(edges, kinds, xf, field, ctx)
+		out.append(edges)
+		out.append(bufs)
+	, true, "Bastide : lisière")
+
+
+## La lisière calculée en arrière-plan est prête : on la pose.
+func _take_edges() -> void:
+	WorkerThreadPool.wait_for_task_completion(_edge_task)
+	_edge_task = -1
+	if _edge_out.size() == 2:
+		_edges = _edge_out[0]
+		_upload(_mmis, _edge_out[1])
+	_edge_out = []
+
+
+func _exit_tree() -> void:
+	# Ne jamais laisser un calcul en vol derrière soi.
+	if _edge_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_edge_task)
+		_edge_task = -1
+		_edge_out = []
+
+
+## Remplit les MultiMesh de la prairie d'un coup (tampon brut : 12 flottants de
+## repère + 4 de couleur). Toujours sur le relief du moment : un palier ajouté ou
+## effacé le remplace.
+func _fill() -> void:
 	var t1 := Time.get_ticks_usec()
-	_upload(_mmis_meadow, _ground(_meadow, field, ctx))
+	_upload(_mmis_meadow, ground_buffers(_meadow, _mmis.keys(), site.global_transform, BastideTerrain.field_for(self), site.context()))
 	PROF["meadow_ground"] = int(PROF.get("meadow_ground", 0)) + Time.get_ticks_usec() - t1
 
 
@@ -169,13 +205,14 @@ func _upload(mmis: Dictionary, bufs: Dictionary) -> void:
 
 
 ## Pose une liste de plantes sur le relief : tampons bruts par sorte (12 flottants
-## de repère + 4 de couleur).
-func _ground(items: Array, field: BastideHeightField, ctx: BastideGardenContext) -> Dictionary:
-	var xf := site.global_transform
+## de repère + 4 de couleur). `xf` : repère du chantier. Calcul pur, sans accès à
+## l'arbre de scène : il peut tourner sur n'importe quel fil.
+static func ground_buffers(items: Array, kinds: Array, xf: Transform3D, field: BastideHeightField,
+		ctx: BastideGardenContext) -> Dictionary:
 	var lists := {}
 	# Une sorte à la fois, dans un tampon local (un PackedFloat32Array rangé dans
 	# un dictionnaire serait recopié à chaque ajout).
-	for kind in _mmis:
+	for kind: int in kinds:
 		var buf := PackedFloat32Array()
 		for e: Array in items:
 			if int(e[0]) != kind:

@@ -103,6 +103,7 @@ func _init() -> void:
 	_test_town_store()
 	# Voisinage : qui doit se régénérer quand une structure change.
 	_test_neighbour_reach()
+	_test_context_copy()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -2699,4 +2700,34 @@ func _test_neighbour_reach() -> void:
 	check(S.description_key(moved) != S.description_key(house) and S.description_key(door) != S.description_key(house)
 		and S.description_key(house) == S.description_key(twin), "un coin déplacé d'un millimètre, une porte déplacée : autre empreinte")
 	check(S.description_key({}) == 0, "rien à montrer : empreinte nulle")
+
+
+func _test_context_copy() -> void:
+	print("Voisinage : une copie indépendante pour les calculs en arrière-plan")
+	var long_path := PackedVector3Array()
+	for i in 40:
+		long_path.append(Vector3(i * 0.8, 0, sin(i * 0.3) * 2.0))
+	var entries := [
+		{"kind": "house", "footprint": PackedVector3Array([Vector3(4, 0, 4), Vector3(10, 0, 4), Vector3(10, 0, 9), Vector3(4, 0, 9)]),
+			"doors": [{"pos": Vector3(7, 0, 4), "out": Vector3(0, 0, -1), "width": 1.2}], "overhang": 0.6},
+		{"kind": "path", "points": long_path, "width": 1.5},
+		{"kind": "wall", "points": PackedVector3Array([Vector3(-4, 0, -6), Vector3(12, 0, -6), Vector3(20, 0, -3)]), "closed": false, "thickness": 0.6},
+		{"kind": "fence", "points": PackedVector3Array([Vector3(14, 0, 6), Vector3(22, 0, 6)]), "closed": false, "thickness": 0.5},
+	]
+	var ctx := BastideGardenContext.from_entries(entries)
+	var copy := ctx.copy()
+	check(copy != ctx and copy.houses.size() == 1 and copy.paths.size() == 1 and copy.walls.size() == 1 and copy.fences.size() == 1
+			and (copy.paths[0]["points"] as PackedVector3Array) == (ctx.paths[0]["points"] as PackedVector3Array)
+			and copy.paths[0]["rect"] == ctx.paths[0]["rect"] and copy.doors().size() == 1, "la copie montre le même voisinage")
+	# Les requêtes gardent une grille dans les entrées qu'elles lisent : celles de
+	# la copie ne sont pas celles de l'original.
+	var a := BastideWildScatter.edges(ctx, 5, 1.0)
+	check((ctx.paths[0] as Dictionary).has("_seg_grid") and not (copy.paths[0] as Dictionary).has("_seg_grid"),
+		"une recherche sur l'original n'écrit pas dans la copie")
+	var b := BastideWildScatter.edges(copy, 5, 1.0)
+	check(a.size() > 20 and a == b, "la lisière calculée sur la copie est la même (%d plantes)" % a.size())
+	var again := ctx.copy()
+	check(not (again.paths[0] as Dictionary).has("_seg_grid"), "une copie repart sans les grilles de recherche de l'original")
+	(copy.houses[0]["doors"] as Array).clear()
+	check(ctx.doors().size() == 1, "vider les portes de la copie ne touche pas l'original")
 

@@ -724,7 +724,9 @@ func to_data() -> Array:
 		var pts := []
 		for p: Vector3 in r["points"]:
 			pts.append([snappedf(p.x, 0.001), snappedf(p.y, 0.001), snappedf(p.z, 0.001)])
-		var d := r.duplicate()
+		# Copie complète : la sauvegarde peut s'écrire sur un fil de calcul pendant
+		# que le joueur continue de construire.
+		var d := r.duplicate(true)
 		d["points"] = pts
 		d["id"] = id
 		out.append(d)

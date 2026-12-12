@@ -100,6 +100,7 @@ func _init() -> void:
 	_test_decor_catalog()
 	_test_decor_layer()
 	_test_house_colors()
+	_test_town_store()
 	print("")
 	print("%d vérifications, %d échec(s)" % [_count, _failures])
 	quit(1 if _failures > 0 else 0)
@@ -2563,3 +2564,73 @@ func _test_house_colors() -> void:
 	var bt := burrow.tinted({"wood": wood})
 	check(bt.get_building_style().door_colors.size() == 1 and bt.get_building_style().form == BastideBuildingStyle.Form.BURROW,
 		"terrier : la porte ronde prend la couleur du bois")
+
+
+# --- Mes villes ------------------------------------------------------------------------
+
+func _wipe_dir(dir: String) -> void:
+	var d := DirAccess.open(dir)
+	if d == null:
+		return
+	for sub in d.get_directories():
+		_wipe_dir(dir.path_join(sub))
+	for f in d.get_files():
+		d.remove(f)
+	DirAccess.remove_absolute(dir)
+
+
+func _test_town_store() -> void:
+	print("Mes villes : enregistrer, rouvrir, renommer, copier, supprimer")
+	var S := BastideTownStore
+	check(S.clean_name("  Ma: ville/ <jolie>?.  ") == "Ma ville jolie", "nom nettoyé des caractères interdits dans un nom de fichier (%s)" % S.clean_name("  Ma: ville/ <jolie>?.  "))
+	check(S.clean_name("...") == "" and S.clean_name("CON") == "Ville CON" and S.clean_name("é".repeat(60)).length() == S.MAX_NAME,
+		"nom vide, réservé par Windows ou trop long : rattrapés")
+	var dir := "user://essai_villes_%d" % (Time.get_ticks_usec() % 1000000)
+	var store := S.new(dir)
+	check(store.list().is_empty() and store.last() == "" and store.load_town("Rien") == null, "dossier absent : aucune ville, rien à rouvrir")
+	var v1 := {"version": 2, "name": "Ma ville", "structures": [{"kind": "house", "points": [[0, 0, 0], [4, 0, 0], [4, 0, 4]], "seed": 3,
+		"colors": {"roof": "4d6180"}}], "decor": [["banc", 1.0, 0.0, 2.0, 0.5, 1.0, "", 0, 0]]}
+	check(store.save_town("Ma ville", v1) == OK and store.has("ma VILLE") and store.list().size() == 1,
+		"ville enregistrée, retrouvée sans tenir compte de la casse")
+	check(store.save_town("Ma: ville", v1) != OK and store.save_town("", v1) != OK and store.list().size() == 1, "nom invalide : refusé, rien d'écrit")
+	var back: Variant = store.load_town("Ma ville")
+	check(back is Dictionary and (back["structures"] as Array).size() == 1 and (back["decor"] as Array)[0][0] == "banc"
+		and back["structures"][0]["colors"]["roof"] == "4d6180", "rouverte à l'identique (structures, objets, couleurs)")
+	# Deuxième sauvegarde : la première reste en copie de secours.
+	var v2 := v1.duplicate(true)
+	(v2["structures"] as Array).append({"kind": "wall", "points": [[0, 0, 0], [9, 0, 0]], "seed": 1})
+	check(store.save_town("Ma ville", v2) == OK and FileAccess.file_exists(store.path_of("Ma ville") + ".bak")
+		and not FileAccess.file_exists(store.path_of("Ma ville") + ".tmp"), "nouvelle sauvegarde : l'ancienne reste en copie de secours")
+	check((store.load_town("Ma ville")["structures"] as Array).size() == 2, "… et c'est bien la nouvelle qu'on rouvre")
+	# Fichier abîmé (coupure de courant…) : on retombe sur la copie de secours.
+	var f := FileAccess.open(store.path_of("Ma ville"), FileAccess.WRITE)
+	f.store_string("{\"version\": 2, \"structures\": [{\"kind\"")
+	f.close()
+	var saved: Variant = store.load_town("Ma ville")
+	check(saved is Dictionary and (saved["structures"] as Array).size() == 1, "fichier abîmé : la copie de secours est rouverte")
+	check(store.save_town("Ma ville", v2) == OK and (store.load_town("Ma ville")["structures"] as Array).size() == 2, "… et la ville se réenregistre normalement")
+	check(store.unique_name("Ma ville") == "Ma ville 2" and store.unique_name("Autre") == "Autre" and store.unique_name("?") == "Ma ville 2",
+		"nom libre : « Ma ville 2 »")
+	store.set_last("Ma ville")
+	check(store.last() == "Ma ville", "dernière ville retenue")
+	check(store.rename("Ma ville", "Kyoto") == "Kyoto" and not store.has("Ma ville") and store.has("Kyoto") and store.last() == "Kyoto"
+		and FileAccess.file_exists(store.path_of("Kyoto") + ".bak"), "renommée : fichier, copie de secours et dernière ville suivent")
+	check(store.save_town("Nara", v1) == OK and store.rename("Kyoto", "nara") == "" and store.rename("Kyoto", "  ") == "" and store.has("Kyoto"),
+		"renommer vers un nom pris ou vide : refusé")
+	check(store.rename("Kyoto", "kyoto") == "kyoto" and store.list().size() == 2, "changer seulement la casse est permis")
+	var copy := store.duplicate_town("kyoto")
+	check(copy == "kyoto (copie)" and (store.load_town(copy)["structures"] as Array).size() == 2 and store.list().size() == 3,
+		"copie : « %s »" % copy)
+	check(store.duplicate_town("kyoto") == "kyoto (copie) 2", "deuxième copie : un autre nom")
+	var names := []
+	for t: Dictionary in store.list():
+		names.append(t["name"])
+	check(names.size() == 4 and names.has("Nara") and names.has("kyoto") and int(store.list()[0]["modified"]) >= int(store.list()[3]["modified"]),
+		"liste des villes, la plus récente d'abord (%s)" % ", ".join(names))
+	check(store.remove("kyoto") and not store.has("kyoto") and store.last() == "" and store.list().size() == 3
+		and DirAccess.get_files_at(dir.path_join(S.TRASH)).size() == 1, "supprimée : partie dans la corbeille, plus dans la liste")
+	check(not store.remove("kyoto") and store.load_town("kyoto") == null, "supprimer deux fois : sans effet")
+	check(S.ago(1000, 1030) == "à l'instant" and S.ago(1000, 1600) == "il y a 10 min" and S.ago(0, 3 * 3600) == "il y a 3 h"
+		and S.ago(0, 130000) == "hier" and S.ago(0, 4 * 86400) == "il y a 4 jours", "« il y a 10 min », « hier »… pour la liste")
+	_wipe_dir(dir)
+	check(not DirAccess.dir_exists_absolute(dir), "dossier d'essai nettoyé")

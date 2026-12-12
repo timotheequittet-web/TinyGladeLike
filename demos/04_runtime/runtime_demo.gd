@@ -63,6 +63,29 @@ var _decor_remove: Button
 var _decor_tween: Tween
 var _hint_margin := 140.0
 
+## Les villes du joueur (« Mes villes », sauvegarde automatique). Null quand la
+## scène est pilotée par un script d'outil : captures et parties jouées veulent
+## toujours le hameau de départ, jamais la dernière ville de quelqu'un.
+var towns: BastideTownStore
+var town_name := ""
+const AUTOSAVE_EVERY := 120.0
+var _dirty := false
+var _autosave_wait := AUTOSAVE_EVERY
+var _save_task := -1
+var _save_result := []
+var _save_name := ""
+var _saved_at := 0
+var _status_wait := 0.0
+var _town_title: Label
+var _town_status: Label
+var _towns_dim: Control
+var _towns_rows: VBoxContainer
+var _towns_picked := ""
+var _town_edit: LineEdit
+var _towns_actions: Array[Button] = []
+var _town_delete: Button
+var _clear_btn: Button
+
 
 ## Le hameau de départ est dessiné un tiers plus grand que ses coordonnées
 ## d'origine : pièces plus vastes, escaliers qui prennent moins de place.
@@ -269,9 +292,22 @@ func _dress_village(count: int) -> void:
 		rows.append([kind, d[1], support["lift"], d[2], deg_to_rad(d[3]), d[4], tint, d[6], support["on"]])
 	decor_layer.add_rows(rows)
 	decor_ready = true
+	# Ce décor fait partie de la ville : il partira avec la prochaine sauvegarde.
+	_touch()
 
 
 func _ready() -> void:
+	var folder := _towns_dir()
+	if folder != "":
+		# Première fois : l'ancienne sauvegarde unique (Ctrl+S) devient une ville.
+		var first_time := not DirAccess.dir_exists_absolute(folder)
+		towns = BastideTownStore.new(folder)
+		if first_time and FileAccess.file_exists(SAVE_PATH):
+			var old: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+			if old is Array:
+				old = {"version": 2, "structures": old, "decor": []}
+			if old is Dictionary:
+				towns.save_town("Ancien hameau", old)
 	_setup_decor()
 	_build_ui()
 	_frontier()
@@ -288,7 +324,10 @@ func _ready() -> void:
 	tool.selection_changed.connect(func(_id: int) -> void: _refresh_selection())
 	tool.history_changed.connect(func(u: bool, r: bool) -> void:
 		_undo_btn.disabled = not u
-		_redo_btn.disabled = not r)
+		_redo_btn.disabled = not r
+		# Toute action (construire, décorer, annuler) : la ville est à enregistrer.
+		if u or r:
+			_touch())
 	tool.placed.connect(func(_k: String) -> void: ambience.play_place())
 	tool.edited.connect(func() -> void: ambience.play_edit())
 	tool.removed.connect(func(_k: String) -> void: ambience.play_remove())
@@ -306,17 +345,36 @@ func _ready() -> void:
 	_redo_btn.disabled = true
 	# Arrivée en douceur : la caméra descend vers le hameau pendant qu'il sort de terre.
 	camera.glide_to(Vector3(-1, 0, -1), 36.0, 14.0, 0.9)
-	# Le hameau sort de terre, une maison après l'autre.
-	get_tree().create_timer(0.6).timeout.connect(func() -> void:
-		var data := _starting_village()
-		for i in data.size():
-			data[i]["id"] = i + 1
-		site.from_data(data, true, 0.3)
-		if data.is_empty() or OS.has_environment("BASTIDE_NO_DECOR"):
-			decor_ready = true
-		else:
-			_dress_village(data.size()))
+	# La dernière ville du joueur revient ; sinon le hameau sort de terre, une
+	# maison après l'autre.
+	get_tree().create_timer(0.6).timeout.connect(_arrive)
 	_show_hint(tool.current_hint())
+
+
+func _arrive() -> void:
+	if towns:
+		var last := towns.last()
+		var data: Variant = towns.load_town(last) if last != "" else null
+		if data != null and load_data(data, 0.3):
+			town_name = last
+			_saved_at = int(FileAccess.get_modified_time(towns.path_of(last)))
+			_refresh_town()
+			return
+		town_name = towns.unique_name("Mon hameau")
+		_refresh_town()
+	_raise_village()
+
+
+## Le hameau de départ et son décor d'exemple.
+func _raise_village() -> void:
+	var data := _starting_village()
+	for i in data.size():
+		data[i]["id"] = i + 1
+	site.from_data(data, true, 0.3)
+	if data.is_empty() or OS.has_environment("BASTIDE_NO_DECOR"):
+		decor_ready = true
+	else:
+		_dress_village(data.size())
 
 
 ## Le flou lointain commence juste derrière ce qu'on regarde : le hameau reste net,
@@ -326,6 +384,8 @@ func _process(_delta: float) -> void:
 	if attrs:
 		var focus := 38.0 if camera.walking else camera.distance + 28.0
 		attrs.dof_blur_far_distance = lerpf(attrs.dof_blur_far_distance, focus, 0.1)
+	if towns:
+		_tick_towns(_delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -340,9 +400,39 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pick_style(BastideStyleCatalog.next(tool.style, -1 if k.shift_pressed else 1))
 			get_viewport().set_input_as_handled()
 		elif (k.ctrl_pressed or k.meta_pressed) and k.keycode == KEY_S:
-			_save()
+			if towns:
+				save_town()
+				_toast_msg("« %s » est enregistrée" % town_name)
+			else:
+				_save()
+			get_viewport().set_input_as_handled()
 		elif (k.ctrl_pressed or k.meta_pressed) and (k.keycode == KEY_O or k.keycode == KEY_L):
-			_load()
+			if towns:
+				_show_towns(true)
+			else:
+				_load()
+			get_viewport().set_input_as_handled()
+
+
+func _input(event: InputEvent) -> void:
+	# Échap referme « Mes villes », même quand on écrit dans le champ du nom.
+	if _towns_dim and _towns_dim.visible and event.is_action_pressed("ui_cancel"):
+		_show_towns(false)
+		get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	if towns == null:
+		return
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_EXIT_TREE:
+		# On ferme le jeu : la ville part sur le disque avant tout le reste.
+		_finish_save()
+		if _dirty:
+			save_town(true)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		# Le joueur passe à autre chose : c'est le bon moment pour enregistrer.
+		if _dirty and _save_task < 0:
+			save_town()
 
 
 ## Le monde s'étend quand on construit au bord (voir BastideFrontier).
@@ -364,7 +454,8 @@ func _frontier() -> void:
 
 ## Tout le hameau en données simples : les structures et les objets de décor.
 func save_data() -> Dictionary:
-	return {"version": 2, "structures": site.to_data(), "decor": decor_layer.to_data()}
+	return {"version": 2, "name": town_name, "view": camera.get_view(),
+		"structures": site.to_data(), "decor": decor_layer.to_data()}
 
 
 ## Remet le hameau dans l'état de `data` (format actuel, ou l'ancien : la seule
@@ -383,9 +474,19 @@ func load_data(data: Variant, stagger := 0.25) -> bool:
 	decor_ready = true
 	# Une grande ville ne met pas une minute à reparaître : l'arrivée dure 3 s au plus.
 	var n := (structures as Array).size()
-	site.from_data(structures, true, minf(stagger, 3.0 / maxf(n, 1.0)))
+	var step := minf(stagger, 3.0 / maxf(n, 1.0))
+	site.from_data(structures, true, step)
 	decor_layer.from_data(objects if objects is Array else [])
 	tool.clear_history()
+	_dirty = false
+	# La caméra retrouve le point de vue enregistré, une fois les terres rouvertes
+	# (elles s'ouvrent avec les structures, et la caméra ne sort pas des terres).
+	var view: Variant = (data as Dictionary).get("view") if data is Dictionary else null
+	if view is Array and (view as Array).size() >= 4:
+		var token := _decor_token
+		get_tree().create_timer(step * n + 0.4).timeout.connect(func() -> void:
+			if token == _decor_token and not camera.walking:
+				camera.glide_to(Vector3(float(view[0]), 0, float(view[1])), float(view[2]), float(view[3]), 1.4))
 	return true
 
 
@@ -406,6 +507,336 @@ func _load() -> void:
 		_toast_msg("Fichier illisible")
 		return
 	_toast_msg("Hameau rechargé")
+
+
+# --- Mes villes -------------------------------------------------------------------
+
+## Dossier des villes du joueur ("" : pas de villes). BASTIDE_VILLES le choisit
+## (essais) ; sous un script d'outil (godot -s …), il n'y en a pas.
+func _towns_dir() -> String:
+	if OS.has_environment("BASTIDE_VILLES"):
+		return OS.get_environment("BASTIDE_VILLES")
+	return "" if get_tree().get_script() != null else "user://villes"
+
+
+## La ville vient de changer : elle sera enregistrée toute seule.
+func _touch() -> void:
+	if towns and not _dirty:
+		_dirty = true
+		_autosave_wait = AUTOSAVE_EVERY
+		_refresh_town()
+
+
+func _tick_towns(delta: float) -> void:
+	if _save_task >= 0 and WorkerThreadPool.is_task_completed(_save_task):
+		_finish_save()
+	if _dirty and _save_task < 0:
+		_autosave_wait -= delta
+		# Jamais au milieu d'un geste : on attend que la souris soit relâchée.
+		if _autosave_wait <= 0.0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			save_town()
+	_status_wait -= delta
+	if _status_wait <= 0.0:
+		_status_wait = 15.0
+		_refresh_town()
+
+
+## Enregistre la ville ouverte. D'ordinaire l'écriture part sur un fil de calcul
+## (aucun à-coup à l'écran) ; `wait` l'attend, pour la fermeture du jeu.
+func save_town(wait := false) -> void:
+	if towns == null or town_name == "":
+		return
+	_finish_save()
+	var data := save_data()
+	_dirty = false
+	_autosave_wait = AUTOSAVE_EVERY
+	_save_name = town_name
+	if wait:
+		_after_save(towns.save_town(_save_name, data))
+		return
+	var store := towns
+	var town := _save_name
+	var result := [OK]
+	_save_result = result
+	_save_task = WorkerThreadPool.add_task(func() -> void: result[0] = store.save_town(town, data))
+
+
+## Attend la fin de l'écriture en cours, s'il y en a une.
+func _finish_save() -> void:
+	if _save_task < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_save_task)
+	_save_task = -1
+	_after_save(_save_result[0])
+
+
+func _after_save(err: Error) -> void:
+	if err == OK:
+		_saved_at = int(Time.get_unix_time_from_system())
+		towns.set_last(_save_name)
+	else:
+		# Rien n'est perdu : l'ancienne sauvegarde est intacte, on réessaiera.
+		_dirty = true
+		_autosave_wait = 30.0
+		if is_inside_tree():
+			_toast_msg("La ville n'a pas pu être enregistrée (disque plein ?)")
+	if is_inside_tree():
+		_refresh_town()
+
+
+## Le nom de la ville et l'état de sa sauvegarde, en haut à gauche.
+func _refresh_town() -> void:
+	if towns == null or _town_title == null:
+		return
+	_town_title.text = town_name
+	if _save_task >= 0:
+		_town_status.text = "Enregistrement…"
+	elif _saved_at > 0:
+		_town_status.text = "Enregistrée %s  ·  sauvegarde automatique" % BastideTownStore.ago(_saved_at)
+	else:
+		_town_status.text = "Sauvegarde automatique : rien à faire, elle s'enregistre toute seule"
+
+
+## Ouvre ou referme le panneau « Mes villes ». Ouvert, on ne construit pas.
+func _show_towns(on: bool) -> void:
+	if towns == null or _towns_dim == null or _towns_dim.visible == on:
+		return
+	_towns_dim.visible = on
+	if on:
+		tool.cancel_draft()
+		_town_edit.text = town_name
+		_towns_picked = ""
+		_fill_towns()
+	else:
+		_town_edit.release_focus()
+	var busy := on or camera.walking
+	tool.set_process_unhandled_input(not busy)
+	decor_tool.set_suspended(busy)
+
+
+func _fill_towns() -> void:
+	for c in _towns_rows.get_children():
+		_towns_rows.remove_child(c)
+		c.queue_free()
+	var others := 0
+	for t: Dictionary in towns.list():
+		var town: String = t["name"]
+		if town.to_lower() == town_name.to_lower():
+			continue
+		others += 1
+		var b := Button.new()
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text = "%s      ·      %s" % [town, BastideTownStore.ago(int(t["modified"]))]
+		b.button_pressed = town == _towns_picked
+		b.pressed.connect(func() -> void:
+			_towns_picked = town
+			_fill_towns())
+		_towns_rows.add_child(b)
+	if others == 0:
+		var none := Label.new()
+		none.text = "Pas encore d'autre ville. Crée-en une juste en dessous."
+		none.add_theme_font_size_override("font_size", 15)
+		none.add_theme_color_override("font_color", Color(INK, 0.6))
+		_towns_rows.add_child(none)
+	for b in _towns_actions:
+		b.disabled = _towns_picked == ""
+	_town_delete.text = "Supprimer"
+
+
+## Donne à la ville ouverte le nom écrit dans le champ.
+func _rename_town() -> void:
+	var want := BastideTownStore.clean_name(_town_edit.text)
+	if want == "":
+		_toast_msg("Donne un nom à ta ville")
+		return
+	if want == town_name:
+		_town_edit.release_focus()
+		return
+	_finish_save()
+	if towns.has(town_name):
+		var got := towns.rename(town_name, want)
+		if got == "":
+			_toast_msg("Une autre ville s'appelle déjà « %s »" % want)
+			return
+		town_name = got
+	elif towns.has(want):
+		_toast_msg("Une autre ville s'appelle déjà « %s »" % want)
+		return
+	else:
+		town_name = want
+	# Le nouveau nom part aussi dans le fichier.
+	save_town()
+	_town_edit.text = town_name
+	_town_edit.release_focus()
+	_refresh_town()
+	_toast_msg("Ta ville s'appelle « %s »" % town_name)
+
+
+## Enregistre la ville ouverte avant de la quitter pour une autre.
+func _leave_town() -> void:
+	_finish_save()
+	if _dirty or not towns.has(town_name):
+		save_town(true)
+
+
+func _open_town(town: String) -> void:
+	if town == "":
+		return
+	_leave_town()
+	var data: Variant = towns.load_town(town)
+	if data == null or not load_data(data):
+		_toast_msg("« %s » est illisible" % town)
+		return
+	town_name = town
+	towns.set_last(town)
+	_saved_at = int(FileAccess.get_modified_time(towns.path_of(town)))
+	_show_towns(false)
+	_refresh_town()
+	_toast_msg("Te revoilà à « %s »" % town)
+
+
+## Une nouvelle ville : avec le hameau de départ, ou sur un pré vide.
+func _new_town(with_village: bool) -> void:
+	_leave_town()
+	load_data({"version": 2, "structures": [], "decor": []})
+	town_name = towns.unique_name("Nouvelle ville")
+	_saved_at = 0
+	camera.glide_to(Vector3(-1, 0, -1), 36.0, 14.0)
+	if with_village:
+		_raise_village()
+	# Elle existe tout de suite dans la liste, même si on n'y a encore rien fait.
+	save_town()
+	_refresh_town()
+	_towns_picked = ""
+	_fill_towns()
+	# Le joueur peut la nommer aussitôt : le champ est prêt, son nom sélectionné.
+	_town_edit.text = town_name
+	_town_edit.grab_focus()
+	_town_edit.select_all()
+	_toast_msg("Nouvelle ville : donne-lui un nom, puis Entrée")
+
+
+func _copy_town() -> void:
+	if _towns_picked == "":
+		return
+	var copy := towns.duplicate_town(_towns_picked)
+	if copy == "":
+		_toast_msg("La copie n'a pas pu se faire")
+		return
+	_fill_towns()
+	_toast_msg("Copie faite : « %s »" % copy)
+
+
+## Deux clics pour supprimer ; la ville part dans la corbeille du jeu.
+func _delete_town() -> void:
+	if _towns_picked == "":
+		return
+	if _town_delete.text == "Supprimer":
+		_town_delete.text = "Supprimer « %s » ?" % _towns_picked
+		get_tree().create_timer(4.0).timeout.connect(func() -> void: _town_delete.text = "Supprimer")
+		return
+	var gone := _towns_picked
+	if towns.remove(gone):
+		_toast_msg("« %s » est partie dans la corbeille du jeu" % gone)
+	_towns_picked = ""
+	_fill_towns()
+
+
+func _build_towns_ui(root: Control) -> void:
+	# Voile : pendant qu'on choisit une ville, les clics ne construisent rien.
+	var dim := ColorRect.new()
+	dim.color = Color(0.1, 0.08, 0.06, 0.5)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.visible = false
+	root.add_child(dim)
+	_towns_dim = dim
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style(0.97))
+	panel.custom_minimum_size = Vector2(620, 0)
+	center.add_child(panel)
+	var pad := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		pad.add_theme_constant_override("margin_" + side, 14)
+	panel.add_child(pad)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	pad.add_child(vb)
+	var title := Label.new()
+	title.text = "Mes villes"
+	title.add_theme_font_size_override("font_size", 24)
+	vb.add_child(title)
+
+	var small := func(text: String) -> Label:
+		var l := Label.new()
+		l.text = text
+		l.add_theme_font_size_override("font_size", 14)
+		l.add_theme_color_override("font_color", Color(INK, 0.62))
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		return l
+
+	# La ville ouverte : son nom se change ici.
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	vb.add_child(row)
+	var lab := Label.new()
+	lab.text = "Ville ouverte"
+	row.add_child(lab)
+	_town_edit = LineEdit.new()
+	_town_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_town_edit.max_length = BastideTownStore.MAX_NAME
+	_town_edit.placeholder_text = "Le nom de ta ville"
+	_town_edit.select_all_on_focus = true
+	_town_edit.text_submitted.connect(func(_t: String) -> void: _rename_town())
+	row.add_child(_town_edit)
+	_button(row, "Renommer", _rename_town)
+	vb.add_child(small.call("Elle s'enregistre toute seule : toutes les deux minutes, et quand tu quittes le jeu."))
+
+	vb.add_child(HSeparator.new())
+	var other := Label.new()
+	other.text = "Autres villes"
+	vb.add_child(other)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 190)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+	_towns_rows = VBoxContainer.new()
+	_towns_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_towns_rows.add_theme_constant_override("separation", 3)
+	scroll.add_child(_towns_rows)
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 6)
+	vb.add_child(acts)
+	_towns_actions = [_button(acts, "Ouvrir", func() -> void: _open_town(_towns_picked)),
+		_button(acts, "Faire une copie", _copy_town)]
+	_town_delete = _button(acts, "Supprimer", _delete_town)
+	_towns_actions.append(_town_delete)
+
+	vb.add_child(HSeparator.new())
+	var fresh := Label.new()
+	fresh.text = "Nouvelle ville"
+	vb.add_child(fresh)
+	var news := HBoxContainer.new()
+	news.add_theme_constant_override("separation", 6)
+	vb.add_child(news)
+	_button(news, "Avec le hameau de départ", func() -> void: _new_town(true))
+	_button(news, "Sur un pré vide", func() -> void: _new_town(false))
+	vb.add_child(small.call("La ville ouverte est enregistrée avant d'en ouvrir ou d'en créer une autre."))
+
+	vb.add_child(HSeparator.new())
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 6)
+	vb.add_child(foot)
+	_button(foot, "Ouvrir le dossier des villes", func() -> void: OS.shell_open(ProjectSettings.globalize_path(towns.dir)))
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(gap)
+	_button(foot, "Fermer  Échap", func() -> void: _show_towns(false))
 
 
 # --- Objets de décor ------------------------------------------------------------
@@ -661,6 +1092,29 @@ func _theme(margin := 14) -> Theme:
 	t.set_color("font_disabled_color", "Button", Color(INK, 0.3))
 	t.set_color("font_color", "Label", INK)
 	t.set_stylebox("panel", "PanelContainer", _panel_style())
+	# Champ de texte (nom de la ville) : papier clair, liseré à la couleur d'accent.
+	var field := StyleBoxFlat.new()
+	field.bg_color = Color(1, 1, 1, 0.7)
+	field.set_corner_radius_all(9)
+	field.set_border_width_all(1)
+	field.border_color = Color(INK, 0.25)
+	field.content_margin_left = 10
+	field.content_margin_right = 10
+	field.content_margin_top = 6
+	field.content_margin_bottom = 6
+	var field_on := field.duplicate() as StyleBoxFlat
+	field_on.border_color = Color(ACCENT, 0.8)
+	field_on.set_border_width_all(2)
+	t.set_stylebox("normal", "LineEdit", field)
+	t.set_stylebox("focus", "LineEdit", field_on)
+	t.set_color("font_color", "LineEdit", INK)
+	t.set_color("font_placeholder_color", "LineEdit", Color(INK, 0.4))
+	t.set_color("caret_color", "LineEdit", INK)
+	t.set_color("selection_color", "LineEdit", Color(ACCENT, 0.3))
+	t.set_color("font_selected_color", "LineEdit", INK)
+	var line := StyleBoxLine.new()
+	line.color = Color(INK, 0.15)
+	t.set_stylebox("separator", "HSeparator", line)
 	return t
 
 
@@ -916,8 +1370,19 @@ func _build_ui() -> void:
 	title.add_theme_constant_override("shadow_outline_size", 6)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(title)
+	if towns:
+		# Le titre devient le nom de la ville, avec l'état de sa sauvegarde dessous.
+		_town_title = title
+		_town_status = Label.new()
+		_town_status.add_theme_font_size_override("font_size", 13)
+		_town_status.add_theme_color_override("font_color", Color(1, 0.93, 0.78, 0.95))
+		_town_status.add_theme_color_override("font_shadow_color", Color(0.15, 0.1, 0.05, 0.5))
+		_town_status.add_theme_constant_override("shadow_outline_size", 5)
+		_town_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_box.add_child(_town_status)
 	var keys := Label.new()
-	keys.text = "Clic droit + souris : tourner   ·   molette : zoomer\nZQSD : glisser   ·   A / E : pivoter   ·   F : recentrer\n1 à 5, T, B : outils   ·   O : décor   ·   Tab : style   ·   V : variante (muret, forêt)   ·   G : silhouette   ·   P : promenade\nCtrl+S / Ctrl+O : enregistrer / recharger   ·   M : son   ·   H : masquer"
+	keys.text = "Clic droit + souris : tourner   ·   molette : zoomer\nZQSD : glisser   ·   A / E : pivoter   ·   F : recentrer\n1 à 5, T, B : outils   ·   O : décor   ·   Tab : style   ·   V : variante (muret, forêt)   ·   G : silhouette   ·   P : promenade\n%s   ·   M : son   ·   H : masquer" % (
+			"Ctrl+S : enregistrer   ·   Ctrl+O : mes villes" if towns else "Ctrl+S / Ctrl+O : enregistrer / recharger")
 	keys.add_theme_font_size_override("font_size", 13)
 	keys.add_theme_color_override("font_color", Color(1, 0.98, 0.94, 0.92))
 	keys.add_theme_color_override("font_shadow_color", Color(0.15, 0.1, 0.05, 0.5))
@@ -925,12 +1390,19 @@ func _build_ui() -> void:
 	keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card_box.add_child(keys)
 
-	# Petit bouton « tout retirer », en haut à droite.
+	# En haut à droite : « Mes villes » et le petit bouton « tout retirer » (deux
+	# clics : une ville ne se vide pas par mégarde).
 	var tr := PanelContainer.new()
 	tr.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_KEEP_SIZE, 18)
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	root.add_child(tr)
-	_button(tr, "Tout retirer", tool.clear_all)
+	var trb := HBoxContainer.new()
+	trb.add_theme_constant_override("separation", 4)
+	tr.add_child(trb)
+	if towns:
+		var mv := _button(trb, "Mes villes", func() -> void: _show_towns(true))
+		mv.tooltip_text = "Changer de ville, en créer une, la renommer (Ctrl+O)"
+	_clear_btn = _button(trb, "Tout retirer", _clear_all)
 
 	_toast = Label.new()
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_KEEP_SIZE, 26)
@@ -943,6 +1415,20 @@ func _build_ui() -> void:
 	_toast.modulate.a = 0.0
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_toast)
+	if towns:
+		_build_towns_ui(root)
+		# Les messages restent lisibles par-dessus le panneau des villes.
+		root.move_child(_toast, -1)
+
+
+## « Tout retirer » demande un second clic (et s'annule avec Ctrl+Z).
+func _clear_all() -> void:
+	if _clear_btn.text == "Tout retirer":
+		_clear_btn.text = "Vraiment tout retirer ?"
+		get_tree().create_timer(4.0).timeout.connect(func() -> void: _clear_btn.text = "Tout retirer")
+		return
+	_clear_btn.text = "Tout retirer"
+	tool.clear_all()
 
 
 func _pick_style(st: BastideStyle) -> void:
@@ -1054,8 +1540,9 @@ func _on_walking(on: bool) -> void:
 	if on:
 		tool.cancel_draft()
 		tool.select(-1)
-	tool.set_process_unhandled_input(not on)
-	decor_tool.set_suspended(on)
+	var busy := on or (_towns_dim != null and _towns_dim.visible)
+	tool.set_process_unhandled_input(not busy)
+	decor_tool.set_suspended(busy)
 	_refresh_decor()
 	if on:
 		_show_hint("Promenade : ZQSD pour marcher (Maj pour courir) · clic droit + souris pour regarder · P ou Échap pour remonter")
